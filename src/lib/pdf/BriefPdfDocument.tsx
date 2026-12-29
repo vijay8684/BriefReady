@@ -229,11 +229,26 @@ function RequirementList({
             <Text style={styles.itemCategory}>{item.category}</Text>
           </View>
           <Text style={styles.itemBody}>{item.statement}</Text>
+          {item.evidenceStale ? (
+            <Text style={styles.noteText}>
+              Status: Edited — evidence review required
+              {item.originalStatement && item.originalStatement !== item.statement
+                ? ` (Original statement: ${item.originalStatement})`
+                : ""}
+            </Text>
+          ) : null}
+          {item.manualDecision === "accepted" ? (
+            <Text style={{ fontSize: 8, color: COLORS.accent, marginBottom: 3 }}>
+              Manual decision: accepted (separate from evidence verification)
+            </Text>
+          ) : null}
           <View style={{ ...styles.quoteBox, borderLeftColor: accentColor }}>
             <Text style={styles.quoteLabel}>
-              Supporting Quotation
+              {item.evidenceStale
+                ? "Original Supporting Quotation (pre-edit — re-verify)"
+                : "Supporting Quotation"}
               {item.evidence.sourceSpan.verified
-                ? ` · Verified (${item.evidence.sourceSpan.matchType})`
+                ? ` · ${item.evidenceStale ? "Original source matched" : "Verified"} (${item.evidence.sourceSpan.matchType})`
                 : " · Unverified in source"}
             </Text>
             <Text style={styles.quoteText}>&ldquo;{item.evidence.quote}&rdquo;</Text>

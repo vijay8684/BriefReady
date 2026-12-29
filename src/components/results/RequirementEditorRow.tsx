@@ -4,12 +4,12 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
-  ArrowUpRight,
   Check,
   CheckCircle2,
   Pencil,
   Quote,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import type { RequirementItem } from "@/types";
@@ -22,7 +22,8 @@ interface RequirementEditorRowProps {
   variant: "confirmed" | "unclear";
   onUpdate: (updated: RequirementItem) => void;
   onDelete: (id: string) => void;
-  onMove: (id: string) => void;
+  onMoveToUnclear?: (id: string) => void;
+  onToggleManualAccept?: (id: string) => void;
 }
 
 export function RequirementEditorRow({
@@ -30,7 +31,8 @@ export function RequirementEditorRow({
   variant,
   onUpdate,
   onDelete,
-  onMove,
+  onMoveToUnclear,
+  onToggleManualAccept,
 }: RequirementEditorRowProps) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
@@ -50,19 +52,37 @@ export function RequirementEditorRow({
     const cleanTitle = title.trim();
     const cleanStatement = statement.trim();
     if (!cleanTitle || !cleanStatement) return;
+
+    const baselineStatement = (item.originalStatement ?? item.statement).trim();
+    const statementChanged = cleanStatement !== baselineStatement;
+    const isNowStale = statementChanged;
+
     onUpdate({
       ...item,
       title: cleanTitle,
       statement: cleanStatement,
+      originalStatement: baselineStatement,
       category: category.trim() || "Scope",
-      clarificationNeeded:
-        variant === "unclear" ? clarification.trim() || undefined : item.clarificationNeeded,
+      evidenceStale: isNowStale,
+      editedAt: isNowStale ? new Date().toISOString() : item.editedAt,
+      downgradeReason: isNowStale
+        ? "Statement edited by user — previous evidence verification no longer applies to the edited text."
+        : item.evidenceStale
+          ? undefined
+          : item.downgradeReason,
+      clarificationNeeded: isNowStale
+        ? clarification.trim() || "Edited — evidence review required."
+        : variant === "unclear"
+          ? clarification.trim() || undefined
+          : item.clarificationNeeded,
     });
     setEditing(false);
   }
 
   const isQuoteVerified = item.evidence.sourceSpan.verified;
   const semanticStatus = item.evidence.semanticSupport.status;
+  const isStale = Boolean(item.evidenceStale);
+  const isManuallyAccepted = item.manualDecision === "accepted";
 
   return (
     <article
@@ -108,6 +128,11 @@ export function RequirementEditorRow({
               className="w-full resize-y rounded-md border border-border bg-background px-3 py-1.5 text-sm leading-relaxed text-foreground focus:border-primary focus:bg-surface"
               aria-label="Edit requirement statement"
             />
+            {variant === "confirmed" ? (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Editing the statement text clears active evidence verification and moves the item to Unclear for review. Editing only title or category preserves verification.
+              </p>
+            ) : null}
           </div>
           {variant === "unclear" ? (
             <div>
@@ -147,38 +172,61 @@ export function RequirementEditorRow({
                   {item.title}
                 </h4>
                 <Badge variant="outline">{item.category}</Badge>
-                {item.originalClassification !== item.classification && item.downgradeReason ? (
+                {isStale ? (
+                  <Badge variant="unclear">
+                    Edited &mdash; evidence review required
+                  </Badge>
+                ) : item.originalClassification !== item.classification &&
+                  item.downgradeReason ? (
                   <Badge variant="unclear">Downgraded from confirmed</Badge>
+                ) : null}
+                {isManuallyAccepted ? (
+                  <Badge variant="accent">
+                    <UserCheck className="h-3 w-3" aria-hidden="true" />
+                    Manual decision: accepted
+                  </Badge>
                 ) : null}
               </div>
               <p className="mt-1.5 text-sm leading-6 text-slate-700">
                 {item.statement}
               </p>
+              {isStale &&
+              item.originalStatement &&
+              item.originalStatement !== item.statement ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">
+                    Original AI statement:
+                  </span>{" "}
+                  {item.originalStatement}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onMove(item.id)}
-                title={
-                  variant === "confirmed"
-                    ? "Move to Unclear Requirements"
-                    : "Move to Confirmed Requirements"
-                }
-              >
-                {variant === "confirmed" ? (
-                  <>
-                    <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Mark unclear</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Confirm</span>
-                  </>
-                )}
-              </Button>
+              {variant === "confirmed" && onMoveToUnclear ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onMoveToUnclear(item.id)}
+                  title="Move to Unclear Requirements"
+                >
+                  <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Mark unclear</span>
+                </Button>
+              ) : null}
+              {variant === "unclear" && onToggleManualAccept ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onToggleManualAccept(item.id)}
+                  title="Record a manual decision without altering evidence verification status"
+                >
+                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    {isManuallyAccepted ? "Clear manual note" : "Mark manually accepted"}
+                  </span>
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="icon"
@@ -204,19 +252,31 @@ export function RequirementEditorRow({
           <blockquote
             className={cn(
               "mt-3 rounded-r-md border-l-2 bg-background px-3 py-2",
-              variant === "confirmed" ? "border-confirmed" : "border-unclear"
+              isStale
+                ? "border-unclear"
+                : variant === "confirmed"
+                  ? "border-confirmed"
+                  : "border-unclear"
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
               <span className="inline-flex items-center gap-1 uppercase tracking-wide">
                 <Quote className="h-3 w-3" aria-hidden="true" />
-                Supporting quotation
+                {isStale
+                  ? "Original supporting quotation (pre-edit)"
+                  : "Supporting quotation"}
               </span>
               <span className="inline-flex flex-wrap items-center gap-2">
                 {isQuoteVerified ? (
-                  <span className="inline-flex items-center gap-1 text-confirmed-text">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1",
+                      isStale ? "text-muted-foreground" : "text-confirmed-text"
+                    )}
+                  >
                     <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    Source verified ({item.evidence.sourceSpan.matchType} &middot; chars{" "}
+                    {isStale ? "Original source matched" : "Source verified"} (
+                    {item.evidence.sourceSpan.matchType} &middot; chars{" "}
                     {item.evidence.sourceSpan.start}&ndash;{item.evidence.sourceSpan.end})
                   </span>
                 ) : (
@@ -226,18 +286,27 @@ export function RequirementEditorRow({
                   </span>
                 )}
                 <span aria-hidden="true">&middot;</span>
-                <span
-                  className={cn(
-                    semanticStatus === "supported"
-                      ? "text-confirmed-text"
-                      : semanticStatus === "partial"
-                        ? "text-unclear-text"
-                        : "text-missing-text"
-                  )}
-                  title={item.evidence.semanticSupport.rationale}
-                >
-                  Semantic: {semanticStatus}
-                </span>
+                {isStale ? (
+                  <span
+                    className="text-unclear-text"
+                    title={`Previous semantic verdict before edit: ${semanticStatus} — ${item.evidence.semanticSupport.rationale}`}
+                  >
+                    Re-verification required (prior: {semanticStatus})
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      semanticStatus === "supported"
+                        ? "text-confirmed-text"
+                        : semanticStatus === "partial"
+                          ? "text-unclear-text"
+                          : "text-missing-text"
+                    )}
+                    title={item.evidence.semanticSupport.rationale}
+                  >
+                    Semantic: {semanticStatus}
+                  </span>
+                )}
               </span>
             </div>
             <p className="mt-1 text-xs leading-5 text-foreground italic">

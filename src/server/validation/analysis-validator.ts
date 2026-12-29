@@ -64,7 +64,51 @@ export function parseModelJson(rawText: string): unknown {
 }
 
 /**
- * Validates structural and type conformance of Gemini's primary analysis JSON.
+ * Ensures every tempId across all AI-generated collections is globally unique.
+ * Prevents ID collisions from silently corrupting requirement/deliverable/question links.
+ */
+export function assertUniqueTempIds(analysis: RawGeminiAnalysis): void {
+  const seen = new Map<string, string>();
+  const duplicates: ApiErrorDetail[] = [];
+
+  const register = (section: string, tempId: string) => {
+    const normalized = tempId.trim();
+    const existing = seen.get(normalized);
+    if (existing) {
+      duplicates.push({
+        field: `${section}.tempId`,
+        message: `Duplicate tempId "${normalized}" also used in ${existing}.`,
+      });
+      return;
+    }
+    seen.set(normalized, section);
+  };
+
+  for (const item of analysis.requirements) {
+    register("requirements", item.tempId);
+  }
+  for (const item of analysis.missingDecisions) {
+    register("missingDecisions", item.tempId);
+  }
+  for (const item of analysis.contradictions) {
+    register("contradictions", item.tempId);
+  }
+  for (const item of analysis.deliverables) {
+    register("deliverables", item.tempId);
+  }
+
+  if (duplicates.length > 0) {
+    throw new ValidationError(
+      "AI_RESPONSE_INVALID",
+      "The analysis model returned duplicate temporary IDs across generated items.",
+      duplicates.slice(0, 8)
+    );
+  }
+}
+
+/**
+ * Validates structural and type conformance of Gemini's primary analysis JSON
+ * plus global tempId uniqueness.
  * NOTE: Zod checks shape/types only; quotation existence and semantic support
  * are verified separately by src/server/evidence/.
  */
@@ -84,6 +128,8 @@ export function validateRawGeminiAnalysis(rawText: string): RawGeminiAnalysis {
       details
     );
   }
+
+  assertUniqueTempIds(result.data);
   return result.data;
 }
 

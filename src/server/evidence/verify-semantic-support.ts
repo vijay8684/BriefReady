@@ -1,6 +1,7 @@
 import "server-only";
 import type {
   RequirementClassification,
+  SemanticCheckMode,
   SemanticSupportCheck,
   SemanticSupportStatus,
   SourceSpan,
@@ -40,6 +41,32 @@ const HEDGE_PATTERNS = [
   /\bstuff like\b/i,
   /\bmodest budget\b/i,
   /\bquick turnaround\b/i,
+];
+
+const NEGATION_PATTERNS = [
+  /\bdo not\b/i,
+  /\bdon['’]t\b/i,
+  /\bdoes not\b/i,
+  /\bdoesn['’]t\b/i,
+  /\bdid not\b/i,
+  /\bdidn['’]t\b/i,
+  /\bwill not\b/i,
+  /\bwon['’]t\b/i,
+  /\bcannot\b/i,
+  /\bcan['’]t\b/i,
+  /\bshould not\b/i,
+  /\bshouldn['’]t\b/i,
+  /\bmust not\b/i,
+  /\bnot want\b/i,
+  /\bnot need\b/i,
+  /\bnot include\b/i,
+  /\bnot use\b/i,
+  /\bnot support\b/i,
+  /\bnever\b/i,
+  /\bwithout\b/i,
+  /\bexclude\b/i,
+  /\bavoid\b/i,
+  /\bno\s+(?:[a-z]+\s+){0,1}(?:payment|stripe|login|sso|portal|billing|app|integration|ads|tracking|email|sms)\b/i,
 ];
 
 function extractContentTokens(text: string): Set<string> {
@@ -87,6 +114,16 @@ export function findHedgingPhrase(quote: string): string | null {
   return null;
 }
 
+export function findNegationCue(text: string): string | null {
+  for (const pattern of NEGATION_PATTERNS) {
+    const match = text.match(pattern);
+    if (match) {
+      return match[0].trim();
+    }
+  }
+  return null;
+}
+
 const STATUS_SEVERITY: Record<SemanticSupportStatus, number> = {
   unsupported: 0,
   partial: 1,
@@ -108,8 +145,11 @@ export interface SemanticVerificationInputItem {
 }
 
 /**
- * Deterministic semantic-support guardrail. Evaluates lexical grounding and
- * hedging language independently of whether the quote string exists verbatim.
+ * Deterministic semantic-support guardrail.
+ *
+ * IMPORTANT: Heuristics may ONLY flag or downgrade questionable requirements
+ * ("unsupported" or "partial"). They MUST NEVER independently approve a
+ * requirement as semantically "supported".
  */
 export function evaluateHeuristicSemanticSupport(
   item: SemanticVerificationInputItem
@@ -119,6 +159,18 @@ export function evaluateHeuristicSemanticSupport(
       status: "unsupported",
       confidence: "high",
       rationale: "Supporting quotation could not be matched inside the original request.",
+      checkedBy: "heuristic_fallback",
+    };
+  }
+
+  const quoteNegation = findNegationCue(item.sourceSpan.quote);
+  const statementNegation = findNegationCue(item.statement);
+  if (Boolean(quoteNegation) !== Boolean(statementNegation)) {
+    const cue = quoteNegation ?? statementNegation ?? "negation";
+    return {
+      status: "unsupported",
+      confidence: "high",
+      rationale: `Potential negation mismatch ("${cue}") between the supporting quotation and the requirement statement.`,
       checkedBy: "heuristic_fallback",
     };
   }
@@ -155,65 +207,137 @@ export function evaluateHeuristicSemanticSupport(
     };
   }
 
+  // Never independently return "supported" from heuristics alone.
   return {
-    status: "supported",
-    confidence: overlap >= 0.65 ? "high" : "medium",
-    rationale: "Quotation shows strong direct overlap with the requirement statement.",
+    status: "partial",
+    confidence: "low",
+    rationale:
+      "Independent semantic audit was unavailable; heuristic checks found no obvious conflict, so manual review is required before confirming.",
     checkedBy: "heuristic_fallback",
   };
 }
 
-export interface SemanticVerificationBatchResult {
-  results: Map<string, SemanticSupportCheck>;
-  mode: "gemini" | "heuristic";
-  warning?: string;
+export interface SemanticAuditEntry {
+  status: SemanticSupportStatus;
+  confidence: "high" | "medium" | "low";
+  rationale: string;
 }
 
-export type SemanticAuditRunner = (
-  originalRequest: string,
-  candidates: SemanticCheckCandidate[]
-) => Promise<Map<string, { status: SemanticSupportStatus; confidence: "high" | "medium" | "low"; rationale: string }>>;
+export interface SemanticAuditValidationResult {
+  validChecks: Map<string, SemanticAuditEntry>;
+  missingIds: string[];
+  duplicateIds: string[];
+  unexpectedIds: string[];
+}
 
-async function defaultGeminiSemanticAudit(
-  originalRequest: string,
-  candidates: SemanticCheckCandidate[]
-) {
-  const response = await generateStructuredJson({
-    systemInstruction: SEMANTIC_VERIFICATION_SYSTEM_INSTRUCTION,
-    input: buildSemanticVerificationPrompt(originalRequest, candidates),
-    schema: SEMANTIC_VERIFICATION_JSON_SCHEMA,
-    temperature: 0,
-  });
+/**
+ * Validates that an independent semantic audit response contains unique,
+ * expected candidate IDs and reports omissions, duplicates, and extras.
+ */
+export function validateSemanticAuditResponse(
+  expectedIds: string[],
+  rawChecks: Array<{ tempId: string } & SemanticAuditEntry>
+): SemanticAuditValidationResult {
+  const expectedSet = new Set(expectedIds);
+  const seenIds = new Set<string>();
+  const duplicateSet = new Set<string>();
+  const unexpectedSet = new Set<string>();
+  const validChecks = new Map<string, SemanticAuditEntry>();
 
-  const validated = validateRawSemanticVerification(response.text);
-  const map = new Map<
-    string,
-    { status: SemanticSupportStatus; confidence: "high" | "medium" | "low"; rationale: string }
-  >();
-  for (const check of validated.checks) {
-    map.set(check.tempId, {
+  for (const check of rawChecks) {
+    if (!expectedSet.has(check.tempId)) {
+      unexpectedSet.add(check.tempId);
+      continue;
+    }
+    if (seenIds.has(check.tempId)) {
+      duplicateSet.add(check.tempId);
+      validChecks.delete(check.tempId);
+      continue;
+    }
+    seenIds.add(check.tempId);
+    validChecks.set(check.tempId, {
       status: check.status,
       confidence: check.confidence,
       rationale: check.rationale,
     });
   }
-  return map;
+
+  const missingIds = expectedIds.filter((id) => !validChecks.has(id));
+
+  return {
+    validChecks,
+    missingIds,
+    duplicateIds: Array.from(duplicateSet),
+    unexpectedIds: Array.from(unexpectedSet),
+  };
+}
+
+export interface SemanticVerificationBatchResult {
+  results: Map<string, SemanticSupportCheck>;
+  mode: SemanticCheckMode;
+  warnings: string[];
+}
+
+export interface SemanticAuditRunnerOptions {
+  timeoutMs?: number;
+}
+
+export type SemanticAuditRunner = (
+  originalRequest: string,
+  candidates: SemanticCheckCandidate[],
+  options?: SemanticAuditRunnerOptions
+) => Promise<Array<{ tempId: string } & SemanticAuditEntry>>;
+
+async function defaultGeminiSemanticAudit(
+  originalRequest: string,
+  candidates: SemanticCheckCandidate[],
+  options?: SemanticAuditRunnerOptions
+): Promise<Array<{ tempId: string } & SemanticAuditEntry>> {
+  const response = await generateStructuredJson({
+    systemInstruction: SEMANTIC_VERIFICATION_SYSTEM_INSTRUCTION,
+    input: buildSemanticVerificationPrompt(originalRequest, candidates),
+    schema: SEMANTIC_VERIFICATION_JSON_SCHEMA,
+    temperature: 0,
+    timeoutMs: options?.timeoutMs,
+    stage: "audit",
+  });
+
+  const validated = validateRawSemanticVerification(response.text);
+  return validated.checks;
+}
+
+export interface VerifySemanticSupportOptions {
+  auditRunner?: SemanticAuditRunner;
+  timeoutMs?: number;
+  skipAuditReason?: string;
 }
 
 /**
  * Separately verifies whether each extracted quote semantically supports its
  * requirement statement by combining an independent Gemini audit pass with
- * deterministic heuristic guardrails. Always takes the stricter verdict so
- * uncertain or hedged items cannot be falsely labeled "supported".
+ * deterministic heuristic guardrails.
+ *
+ * Rules:
+ * - Heuristics can downgrade/flag ("unsupported" or "partial"), never approve ("supported").
+ * - Duplicate or unexpected audit IDs invalidate the offending checks/batch.
+ * - Omitted candidates NEVER count as verified and remain Unclear pending review.
  */
 export async function verifySemanticSupportBatch(
   originalRequest: string,
   items: SemanticVerificationInputItem[],
-  auditRunner: SemanticAuditRunner = defaultGeminiSemanticAudit
+  optionsOrRunner: SemanticAuditRunner | VerifySemanticSupportOptions = {}
 ): Promise<SemanticVerificationBatchResult> {
+  const options: VerifySemanticSupportOptions =
+    typeof optionsOrRunner === "function"
+      ? { auditRunner: optionsOrRunner }
+      : optionsOrRunner;
+  const auditRunner = options.auditRunner ?? defaultGeminiSemanticAudit;
+
   const results = new Map<string, SemanticSupportCheck>();
+  const warnings: string[] = [];
+
   if (items.length === 0) {
-    return { results, mode: "gemini" };
+    return { results, mode: "gemini", warnings };
   }
 
   const verifiedItems = items.filter((item) => item.sourceSpan.verified);
@@ -226,14 +350,18 @@ export async function verifySemanticSupportBatch(
     for (const [id, check] of heuristicMap) {
       results.set(id, check);
     }
-    return { results, mode: "heuristic" };
+    return { results, mode: "heuristic", warnings };
   }
 
-  let geminiChecks: Map<
-    string,
-    { status: SemanticSupportStatus; confidence: "high" | "medium" | "low"; rationale: string }
-  > | null = null;
-  let warning: string | undefined;
+  if (options.skipAuditReason) {
+    for (const [id, check] of heuristicMap) {
+      results.set(id, check);
+    }
+    warnings.push(options.skipAuditReason);
+    return { results, mode: "heuristic", warnings };
+  }
+
+  let validatedAudit: SemanticAuditValidationResult | null = null;
 
   try {
     const candidates: SemanticCheckCandidate[] = verifiedItems.map((item) => ({
@@ -243,23 +371,68 @@ export async function verifySemanticSupportBatch(
       quote: item.sourceSpan.quote,
       quoteVerifiedInSource: item.sourceSpan.verified,
     }));
-    geminiChecks = await auditRunner(originalRequest, candidates);
+    const rawChecks = await auditRunner(originalRequest, candidates, {
+      timeoutMs: options.timeoutMs,
+    });
+    const expectedIds = verifiedItems.map((item) => item.tempId);
+    validatedAudit = validateSemanticAuditResponse(expectedIds, rawChecks);
+
+    if (validatedAudit.duplicateIds.length > 0) {
+      warnings.push(
+        `Semantic audit returned duplicate check IDs (${validatedAudit.duplicateIds.join(", ")}); affected requirements were downgraded pending review.`
+      );
+    }
+    if (validatedAudit.unexpectedIds.length > 0) {
+      warnings.push(
+        `Semantic audit returned unexpected check IDs (${validatedAudit.unexpectedIds.join(", ")}); those entries were rejected.`
+      );
+    }
+    if (validatedAudit.missingIds.length > 0) {
+      warnings.push(
+        `Semantic audit omitted ${validatedAudit.missingIds.length} requirement${validatedAudit.missingIds.length === 1 ? "" : "s"}; unverified items remain Unclear pending review.`
+      );
+    }
   } catch {
-    warning =
-      "Secondary semantic-audit call was unavailable; conservative heuristic checks were applied instead.";
+    warnings.push(
+      "Independent semantic audit was unavailable or timed out; potentially confirmed requirements remain Unclear pending review."
+    );
   }
 
   for (const item of items) {
     const heuristic = heuristicMap.get(item.tempId)!;
-    const modelCheck = geminiChecks?.get(item.tempId);
+    const modelCheck = validatedAudit?.validChecks.get(item.tempId);
 
-    if (!item.sourceSpan.verified || !modelCheck) {
+    if (!item.sourceSpan.verified) {
       results.set(item.tempId, heuristic);
       continue;
     }
 
-    const combinedStatus = stricterStatus(modelCheck.status, heuristic.status);
+    if (!modelCheck) {
+      const reason = validatedAudit
+        ? "Independent semantic audit did not return a unique valid check for this requirement; downgraded pending review."
+        : heuristic.rationale;
+      results.set(item.tempId, {
+        status: heuristic.status === "unsupported" ? "unsupported" : "partial",
+        confidence: heuristic.status === "unsupported" ? heuristic.confidence : "low",
+        rationale: heuristic.status === "unsupported" ? heuristic.rationale : reason,
+        checkedBy: "heuristic_fallback",
+      });
+      continue;
+    }
+
+    // Heuristic ONLY overrides downward when it detects a concrete defect
+    // (negation mismatch, hedging phrase, low overlap). A clean heuristic check
+    // does NOT pull a valid independent Gemini "supported" verdict down.
+    const heuristicDefect =
+      heuristic.status === "unsupported" ||
+      (heuristic.status === "partial" && heuristic.confidence !== "low");
+
+    const combinedStatus = heuristicDefect
+      ? stricterStatus(modelCheck.status, heuristic.status)
+      : modelCheck.status;
+
     const chosenRationale =
+      heuristicDefect &&
       STATUS_SEVERITY[heuristic.status] < STATUS_SEVERITY[modelCheck.status]
         ? heuristic.rationale
         : modelCheck.rationale;
@@ -267,15 +440,26 @@ export async function verifySemanticSupportBatch(
     results.set(item.tempId, {
       status: combinedStatus,
       confidence:
-        combinedStatus === modelCheck.status ? modelCheck.confidence : heuristic.confidence,
+        combinedStatus === modelCheck.status
+          ? modelCheck.confidence
+          : heuristic.confidence,
       rationale: chosenRationale,
       checkedBy: "gemini_and_heuristic",
     });
   }
 
-  return {
-    results,
-    mode: geminiChecks ? "gemini" : "heuristic",
-    warning,
-  };
+  let mode: SemanticCheckMode;
+  if (!validatedAudit || validatedAudit.validChecks.size === 0) {
+    mode = "heuristic";
+  } else if (
+    validatedAudit.missingIds.length > 0 ||
+    validatedAudit.duplicateIds.length > 0 ||
+    validatedAudit.unexpectedIds.length > 0
+  ) {
+    mode = "partial";
+  } else {
+    mode = "gemini";
+  }
+
+  return { results, mode, warnings };
 }

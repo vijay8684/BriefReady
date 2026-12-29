@@ -15,10 +15,14 @@ const MOCK_ANALYSIS = {
       {
         id: "req_1",
         title: "Five main pages",
-        statement: "Deliver Home, Services, Our Dentists, Patient Resources, and Contact pages.",
+        statement:
+          "Deliver Home, Services, Our Dentists, Patient Resources, and Contact pages.",
+        originalStatement:
+          "Deliver Home, Services, Our Dentists, Patient Resources, and Contact pages.",
         classification: "confirmed",
         originalClassification: "confirmed",
         category: "Scope",
+        evidenceStale: false,
         evidence: {
           quote: "We need five pages and online booking.",
           sourceSpan: {
@@ -42,9 +46,12 @@ const MOCK_ANALYSIS = {
         id: "req_2",
         title: "Patient portal",
         statement: "Portal for past visits and potential future bill payments.",
+        originalStatement:
+          "Portal for past visits and potential future bill payments.",
         classification: "unclear",
         originalClassification: "unclear",
         category: "Functionality",
+        evidenceStale: false,
         clarificationNeeded: "Clarify MVP scope for the patient portal.",
         evidence: {
           quote: "Maybe add a patient portal later.",
@@ -135,7 +142,7 @@ const MOCK_ANALYSIS = {
   },
 };
 
-test("validates input, handles API errors, renders results, supports editing and PDF export", async ({
+test("validates input, handles errors, enforces evidence integrity on edits, and exports PDF", async ({
   page,
 }) => {
   await page.goto("/");
@@ -199,14 +206,32 @@ test("validates input, handles API errors, renders results, supports editing and
     page.getByRole("heading", { name: "Potential Contradictions Flagged" })
   ).toBeVisible();
 
-  // Edit a requirement title
+  // Edit title only -> stays Confirmed
   await page.getByRole("button", { name: "Edit Five main pages" }).click();
-  const input = page.getByRole("textbox", { name: "Edit requirement title" });
-  await input.fill("Six main clinic pages");
+  await page.getByRole("textbox", { name: "Edit requirement title" }).fill("Six main clinic pages");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(
-    page.getByRole("heading", { name: "Six main clinic pages" })
+    page.getByTestId("requirement-confirmed-req_1")
   ).toBeVisible();
+
+  // Edit statement -> marks evidence stale & moves out of Confirmed into Unclear
+  await page.getByRole("button", { name: "Edit Six main clinic pages" }).click();
+  await page
+    .getByRole("textbox", { name: "Edit requirement statement" })
+    .fill("Deliver six pages including a pricing calculator.");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByTestId("requirement-unclear-req_1")).toBeVisible();
+  await expect(
+    page.getByText("Edited — evidence review required", { exact: true })
+  ).toBeVisible();
+
+  // Toggle manual acceptance on Unclear item (stays inside Unclear!)
+  await page
+    .getByTestId("requirement-unclear-req_2")
+    .getByRole("button", { name: /Mark manually accepted/i })
+    .click();
+  await expect(page.getByText("Manual decision: accepted")).toBeVisible();
+  await expect(page.getByTestId("requirement-unclear-req_2")).toBeVisible();
 
   // Toggle deliverable checkbox
   await page

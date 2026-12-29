@@ -18,8 +18,19 @@ export function formatRequirementsSection(
     const parts = [
       `${idx + 1}. ${item.title} [${item.category}]`,
       `   Statement: ${item.statement}`,
-      `   Evidence quote: "${item.evidence.quote}"`,
     ];
+    if (item.evidenceStale) {
+      parts.push(`   Evidence status: Edited — evidence review required`);
+      if (item.originalStatement && item.originalStatement !== item.statement) {
+        parts.push(`   Original AI statement: ${item.originalStatement}`);
+      }
+      parts.push(`   Original evidence quote (pre-edit): "${item.evidence.quote}"`);
+    } else {
+      parts.push(`   Evidence quote: "${item.evidence.quote}"`);
+    }
+    if (item.manualDecision === "accepted") {
+      parts.push(`   Manual user decision: Accepted (separate from evidence verification)`);
+    }
     if (item.clarificationNeeded) {
       parts.push(`   Clarification needed: ${item.clarificationNeeded}`);
     }

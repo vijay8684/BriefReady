@@ -215,6 +215,11 @@ export function DeliverablesList({
                     <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
                       {item.description}
                     </p>
+                    {item.traceabilityNote ? (
+                      <p className="mt-1 text-[11px] text-unclear-text">
+                        {item.traceabilityNote}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button

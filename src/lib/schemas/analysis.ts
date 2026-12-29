@@ -121,6 +121,7 @@ export const requirementItemSchema = z.object({
   id: z.string(),
   title: z.string(),
   statement: z.string(),
+  originalStatement: z.string().optional(),
   classification: classificationSchema,
   originalClassification: classificationSchema,
   downgradeReason: z.string().optional(),
@@ -130,6 +131,9 @@ export const requirementItemSchema = z.object({
     sourceSpan: sourceSpanSchema,
     semanticSupport: semanticSupportSchema,
   }),
+  evidenceStale: z.boolean().optional(),
+  editedAt: z.string().optional(),
+  manualDecision: z.enum(["accepted", "flagged_unclear"]).optional(),
   clarificationNeeded: z.string().optional(),
 });
 
@@ -155,6 +159,8 @@ export const deliverableItemSchema = z.object({
   title: z.string(),
   description: z.string(),
   status: deliverableStatusSchema,
+  originalStatus: deliverableStatusSchema.optional(),
+  traceabilityNote: z.string().optional(),
   linkedRequirementIds: z.array(z.string()),
   completed: z.boolean(),
 });
@@ -190,7 +196,7 @@ export const briefAnalysisResultSchema = z.object({
     downgradedCount: z.number().int().min(0),
     unverifiedQuoteCount: z.number().int().min(0),
     warnings: z.array(z.string()),
-    semanticCheckMode: z.enum(["gemini", "heuristic"]),
+    semanticCheckMode: z.enum(["gemini", "partial", "heuristic"]),
   }),
 });
 

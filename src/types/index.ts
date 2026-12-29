@@ -10,11 +10,13 @@ export type {
   DeliverableStatus,
   EvidenceRecord,
   ImpactLevel,
+  ManualDecision,
   MissingDecisionItem,
   PriorityLevel,
   QuoteMatchType,
   RequirementClassification,
   RequirementItem,
+  SemanticCheckMode,
   SemanticSupportCheck,
   SemanticSupportStatus,
   SourceSpan,
@@ -30,6 +32,9 @@ export interface ApiErrorBody {
   code:
     | "INVALID_INPUT"
     | "INVALID_JSON"
+    | "PAYLOAD_TOO_LARGE"
+    | "RATE_LIMITED"
+    | "RATE_LIMIT_UNAVAILABLE"
     | "AI_NOT_CONFIGURED"
     | "AI_TIMEOUT"
     | "AI_RESPONSE_INVALID"

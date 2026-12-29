@@ -11,14 +11,14 @@ interface UnclearRequirementsProps {
   items: RequirementItem[];
   onUpdate: (updated: RequirementItem) => void;
   onDelete: (id: string) => void;
-  onMoveToConfirmed: (id: string) => void;
+  onToggleManualAccept: (id: string) => void;
 }
 
 export function UnclearRequirements({
   items,
   onUpdate,
   onDelete,
-  onMoveToConfirmed,
+  onToggleManualAccept,
 }: UnclearRequirementsProps) {
   return (
     <section
@@ -59,7 +59,7 @@ export function UnclearRequirements({
               variant="unclear"
               onUpdate={onUpdate}
               onDelete={onDelete}
-              onMove={onMoveToConfirmed}
+              onToggleManualAccept={onToggleManualAccept}
             />
           ))}
         </div>

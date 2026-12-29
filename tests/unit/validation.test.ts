@@ -43,6 +43,40 @@ describe("analysis-validator", () => {
     expect(validated.projectTitle).toBe("Clinic Website");
   });
 
+  it("rejects duplicate tempIds across generated sections", () => {
+    const duplicateJson = JSON.stringify({
+      projectTitle: "Clinic Website",
+      summary: "A five-page clinic website with online appointment booking.",
+      requirements: [
+        {
+          tempId: "item_1",
+          title: "Online booking",
+          statement: "Support online appointment booking.",
+          classification: "confirmed",
+          category: "Functionality",
+          quote: "online appointment booking",
+        },
+      ],
+      missingDecisions: [
+        {
+          tempId: "item_1",
+          topic: "Hosting",
+          description: "No hosting specified.",
+          whyItMatters: "Deployment planning.",
+          impact: "medium",
+          category: "Technical",
+        },
+      ],
+      contradictions: [],
+      deliverables: [],
+      clientQuestions: [],
+    });
+
+    expect(() => validateRawGeminiAnalysis(duplicateJson)).toThrowError(
+      ValidationError
+    );
+  });
+
   it("rejects malformed JSON and structurally invalid responses", () => {
     expect(() => validateRawGeminiAnalysis("not json")).toThrowError(
       ValidationError

@@ -86,46 +86,124 @@ function ensureQuestionMark(text: string): string {
   return trimmed.endsWith("?") ? trimmed : `${trimmed}?`;
 }
 
+export interface QuestionReferenceMaps {
+  unclearRequirementTempIdMap: Map<string, string>;
+  missingDecisionTempIdMap: Map<string, string>;
+  contradictionTempIdMap: Map<string, string>;
+}
+
+export interface PrioritizeQuestionsResult {
+  questions: ClientQuestionItem[];
+  warnings: string[];
+  excludedCount: number;
+}
+
+function resolveMatchingMap(
+  relatedType: ClientQuestionItem["relatedType"],
+  maps: QuestionReferenceMaps
+): Map<string, string> {
+  switch (relatedType) {
+    case "unclear_requirement":
+      return maps.unclearRequirementTempIdMap;
+    case "missing_decision":
+      return maps.missingDecisionTempIdMap;
+    case "contradiction":
+      return maps.contradictionTempIdMap;
+  }
+}
+
 /**
- * Normalizes, deduplicates, scores, and sorts client questions in descending
- * order of decision-support priority.
+ * Validates question references strictly against matching item types, removes
+ * duplicate/invalid IDs, excludes ungrounded questions with zero valid links,
+ * deduplicates near-identical questions, and sorts by decision-support priority.
  */
 export function prioritizeAndDeduplicateQuestions(
   rawQuestions: RawGeminiQuestion[],
-  tempIdMap: Map<string, string>
-): ClientQuestionItem[] {
-  const candidates = rawQuestions
-    .map((q) => {
-      const question = ensureQuestionMark(q.question);
-      const score = calculateQuestionPriorityScore({
-        impact: q.impact,
-        uncertainty: q.uncertainty,
-        blocking: q.blocking,
-        relatedType: q.relatedType,
-      });
-      const relatedIds = q.relatedTempIds
-        .map((id) => tempIdMap.get(id))
-        .filter((id): id is string => Boolean(id));
+  referenceMaps: QuestionReferenceMaps
+): PrioritizeQuestionsResult {
+  const warnings: string[] = [];
+  let excludedCount = 0;
+  let strippedRefCount = 0;
 
-      return {
-        question,
-        rationale: q.rationale.trim(),
-        relatedType: q.relatedType,
-        relatedIds,
-        priority: scoreToPriorityLevel(score),
-        priorityScore: score,
-        blocking: q.blocking,
-        impact: q.impact,
-        uncertainty: q.uncertainty,
-        normalized: normalizeQuestion(question),
-        tokens: tokenizeQuestion(question),
-      };
-    })
-    .filter((item) => item.question.length >= 8)
-    .sort((a, b) => b.priorityScore - a.priorityScore);
+  const candidates: Array<{
+    question: string;
+    rationale: string;
+    relatedType: ClientQuestionItem["relatedType"];
+    relatedIds: string[];
+    priority: PriorityLevel;
+    priorityScore: number;
+    blocking: boolean;
+    impact: ImpactLevel;
+    uncertainty: UncertaintyLevel;
+    normalized: string;
+    tokens: Set<string>;
+  }> = [];
+
+  for (const q of rawQuestions) {
+    const question = ensureQuestionMark(q.question);
+    if (question.length < 8) continue;
+
+    const targetMap = resolveMatchingMap(q.relatedType, referenceMaps);
+    const seenTempIds = new Set<string>();
+    const validIds: string[] = [];
+
+    for (const rawTempId of q.relatedTempIds) {
+      const tempId = rawTempId.trim();
+      if (!tempId || seenTempIds.has(tempId)) {
+        strippedRefCount++;
+        continue;
+      }
+      seenTempIds.add(tempId);
+
+      const resolved = targetMap.get(tempId);
+      if (!resolved) {
+        strippedRefCount++;
+        continue;
+      }
+      validIds.push(resolved);
+    }
+
+    if (validIds.length === 0) {
+      excludedCount++;
+      continue;
+    }
+
+    const score = calculateQuestionPriorityScore({
+      impact: q.impact,
+      uncertainty: q.uncertainty,
+      blocking: q.blocking,
+      relatedType: q.relatedType,
+    });
+
+    candidates.push({
+      question,
+      rationale: q.rationale.trim(),
+      relatedType: q.relatedType,
+      relatedIds: validIds,
+      priority: scoreToPriorityLevel(score),
+      priorityScore: score,
+      blocking: q.blocking,
+      impact: q.impact,
+      uncertainty: q.uncertainty,
+      normalized: normalizeQuestion(question),
+      tokens: tokenizeQuestion(question),
+    });
+  }
+
+  if (strippedRefCount > 0) {
+    warnings.push(
+      `Removed ${strippedRefCount} invalid, duplicate, or mismatched reference${strippedRefCount === 1 ? "" : "s"} from generated client questions.`
+    );
+  }
+  if (excludedCount > 0) {
+    warnings.push(
+      `Excluded ${excludedCount} generated client question${excludedCount === 1 ? "" : "s"} lacking valid matching references.`
+    );
+  }
+
+  candidates.sort((a, b) => b.priorityScore - a.priorityScore);
 
   const kept: typeof candidates = [];
-
   for (const candidate of candidates) {
     const isDuplicate = kept.some((existing) => {
       if (existing.normalized === candidate.normalized) return true;
@@ -136,7 +214,7 @@ export function prioritizeAndDeduplicateQuestions(
     }
   }
 
-  return kept.map((item, idx) => ({
+  const questions = kept.map((item, idx) => ({
     id: `q_${idx + 1}`,
     question: item.question,
     rationale: item.rationale,
@@ -148,4 +226,6 @@ export function prioritizeAndDeduplicateQuestions(
     impact: item.impact,
     uncertainty: item.uncertainty,
   }));
+
+  return { questions, warnings, excludedCount };
 }

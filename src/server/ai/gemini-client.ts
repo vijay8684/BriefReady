@@ -1,8 +1,10 @@
 import "server-only";
 import { GoogleGenAI } from "@google/genai";
 import {
+  DEFAULT_AUDIT_TIMEOUT_MS,
   DEFAULT_GEMINI_MODEL,
-  DEFAULT_GEMINI_TIMEOUT_MS,
+  DEFAULT_PRIMARY_TIMEOUT_MS,
+  DEFAULT_ROUTE_BUDGET_MS,
 } from "@/lib/constants";
 
 export class GeminiClientError extends Error {
@@ -18,20 +20,50 @@ export class GeminiClientError extends Error {
   }
 }
 
+function parseClampedMs(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+    return Math.floor(parsed);
+  }
+  return fallback;
+}
+
 export function getGeminiConfig(): {
   apiKey: string;
   model: string;
   timeoutMs: number;
+  primaryTimeoutMs: number;
+  auditTimeoutMs: number;
+  routeBudgetMs: number;
 } {
   const apiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
-  const parsedTimeout = Number(process.env.GEMINI_TIMEOUT_MS);
-  const timeoutMs =
-    Number.isFinite(parsedTimeout) && parsedTimeout >= 5000 && parsedTimeout <= 120000
-      ? parsedTimeout
-      : DEFAULT_GEMINI_TIMEOUT_MS;
+  const primaryTimeoutMs = parseClampedMs(
+    process.env.GEMINI_PRIMARY_TIMEOUT_MS ?? process.env.GEMINI_TIMEOUT_MS,
+    DEFAULT_PRIMARY_TIMEOUT_MS,
+    1000,
+    45000
+  );
+  const auditTimeoutMs = parseClampedMs(
+    process.env.GEMINI_AUDIT_TIMEOUT_MS,
+    DEFAULT_AUDIT_TIMEOUT_MS,
+    1000,
+    20000
+  );
 
-  return { apiKey, model, timeoutMs };
+  return {
+    apiKey,
+    model,
+    timeoutMs: primaryTimeoutMs,
+    primaryTimeoutMs,
+    auditTimeoutMs,
+    routeBudgetMs: DEFAULT_ROUTE_BUDGET_MS,
+  };
 }
 
 export function isGeminiConfigured(): boolean {
@@ -43,6 +75,8 @@ export interface StructuredGenerationOptions {
   input: string;
   schema: Record<string, unknown>;
   temperature?: number;
+  timeoutMs?: number;
+  stage?: "primary" | "audit";
 }
 
 export interface StructuredGenerationResult {
@@ -50,43 +84,91 @@ export interface StructuredGenerationResult {
   model: string;
 }
 
+function runWithTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  stage: "primary" | "audit"
+): Promise<T> {
+  const controller = new AbortController();
+
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      controller.abort();
+      const label =
+        stage === "audit" ? "Semantic verification" : "Primary AI analysis";
+      reject(
+        new GeminiClientError(
+          "AI_TIMEOUT",
+          `${label} timed out before completing. Please try again with a shorter request or retry shortly.`
+        )
+      );
+    }, timeoutMs);
+
+    operation(controller.signal).then(
+      (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 /**
  * Runs a server-side structured JSON call through the official @google/genai
- * Interactions API. `store: false` avoids retaining raw client requests.
+ * Interactions API with strict timeout enforcement. `store: false` avoids
+ * retaining raw client requests.
  */
 export async function generateStructuredJson(
   options: StructuredGenerationOptions
 ): Promise<StructuredGenerationResult> {
-  const { apiKey, model, timeoutMs } = getGeminiConfig();
-  if (!apiKey) {
+  const config = getGeminiConfig();
+  if (!config.apiKey) {
     throw new GeminiClientError(
       "AI_NOT_CONFIGURED",
       "GEMINI_API_KEY is not configured on the server. Add it to .env.local and restart the server."
     );
   }
 
+  const stage = options.stage ?? "primary";
+  const effectiveTimeoutMs = Math.max(
+    500,
+    Math.floor(
+      options.timeoutMs ??
+        (stage === "audit" ? config.auditTimeoutMs : config.primaryTimeoutMs)
+    )
+  );
+
   const client = new GoogleGenAI({
-    apiKey,
+    apiKey: config.apiKey,
     httpOptions: {
-      timeout: timeoutMs,
+      timeout: effectiveTimeoutMs,
     },
   });
 
   try {
-    const interaction = await client.interactions.create({
-      model,
-      system_instruction: options.systemInstruction,
-      input: options.input,
-      store: false,
-      generation_config: {
-        temperature: options.temperature ?? 0.1,
-      },
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: options.schema,
-      },
-    });
+    const interaction = await runWithTimeout(
+      () =>
+        client.interactions.create({
+          model: config.model,
+          system_instruction: options.systemInstruction,
+          input: options.input,
+          store: false,
+          generation_config: {
+            temperature: options.temperature ?? 0.1,
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: options.schema,
+          },
+        }),
+      effectiveTimeoutMs,
+      stage
+    );
 
     const text = interaction.output_text?.trim();
     if (!text) {
@@ -96,7 +178,7 @@ export async function generateStructuredJson(
       );
     }
 
-    return { text, model };
+    return { text, model: config.model };
   } catch (err: unknown) {
     if (err instanceof GeminiClientError) {
       throw err;
@@ -110,9 +192,11 @@ export async function generateStructuredJson(
       normalized.includes("aborted") ||
       normalized.includes("deadline")
     ) {
+      const label =
+        stage === "audit" ? "Semantic verification" : "Primary AI analysis";
       throw new GeminiClientError(
         "AI_TIMEOUT",
-        "The AI analysis timed out before completing. Please try again with a shorter request or retry shortly."
+        `${label} timed out before completing. Please try again with a shorter request or retry shortly.`
       );
     }
 

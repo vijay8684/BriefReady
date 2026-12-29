@@ -27,15 +27,27 @@ export interface EvidenceRecord {
   semanticSupport: SemanticSupportCheck;
 }
 
+export type ManualDecision = "accepted" | "flagged_unclear";
+export type SemanticCheckMode = "gemini" | "partial" | "heuristic";
+
 export interface RequirementItem {
   id: string;
   title: string;
   statement: string;
+  /** Original AI-extracted statement preserved when a user edits `statement`. */
+  originalStatement?: string;
   classification: RequirementClassification;
   originalClassification: RequirementClassification;
   downgradeReason?: string;
   category: string;
+  /** Original AI verification evidence record; retained even if user edits statement. */
   evidence: EvidenceRecord;
+  /** True when the user modified `statement` after evidence verification. */
+  evidenceStale?: boolean;
+  /** Timestamp of the most recent user edit to `statement`. */
+  editedAt?: string;
+  /** Separate user judgment; never alters evidence verification status. */
+  manualDecision?: ManualDecision;
   clarificationNeeded?: string;
 }
 
@@ -66,6 +78,8 @@ export interface DeliverableItem {
   title: string;
   description: string;
   status: DeliverableStatus;
+  originalStatus?: DeliverableStatus;
+  traceabilityNote?: string;
   linkedRequirementIds: string[];
   completed: boolean;
 }
@@ -88,7 +102,7 @@ export interface AnalysisMetadata {
   downgradedCount: number;
   unverifiedQuoteCount: number;
   warnings: string[];
-  semanticCheckMode: "gemini" | "heuristic";
+  semanticCheckMode: SemanticCheckMode;
 }
 
 export interface BriefAnalysisResult {

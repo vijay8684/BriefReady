@@ -66,6 +66,27 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   }
 
   function updateConfirmed(updated: RequirementItem) {
+    if (updated.evidenceStale) {
+      // Editing a confirmed requirement's statement invalidates its previous
+      // evidence verification — move it out of evidence-verified Confirmed.
+      onChange({
+        ...analysis,
+        confirmedRequirements: analysis.confirmedRequirements.filter(
+          (item) => item.id !== updated.id
+        ),
+        unclearRequirements: [
+          {
+            ...updated,
+            classification: "unclear",
+            clarificationNeeded:
+              updated.clarificationNeeded || "Edited — evidence review required.",
+          },
+          ...analysis.unclearRequirements,
+        ],
+      });
+      return;
+    }
+
     onChange({
       ...analysis,
       confirmedRequirements: analysis.confirmedRequirements.map((item) =>
@@ -92,7 +113,11 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
         (item) => item.id !== id
       ),
       unclearRequirements: [
-        { ...target, classification: "unclear" },
+        {
+          ...target,
+          classification: "unclear",
+          manualDecision: "flagged_unclear",
+        },
         ...analysis.unclearRequirements,
       ],
     });
@@ -116,22 +141,20 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
     });
   }
 
-  function moveToConfirmed(id: string) {
-    const target = analysis.unclearRequirements.find((item) => item.id === id);
-    if (!target) return;
+  function toggleManualAccept(id: string) {
+    // Manual acceptance stays separate from evidence classification; it never
+    // promotes an Unclear item into evidence-verified Confirmed.
     onChange({
       ...analysis,
-      unclearRequirements: analysis.unclearRequirements.filter(
-        (item) => item.id !== id
+      unclearRequirements: analysis.unclearRequirements.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              manualDecision:
+                item.manualDecision === "accepted" ? undefined : "accepted",
+            }
+          : item
       ),
-      confirmedRequirements: [
-        ...analysis.confirmedRequirements,
-        {
-          ...target,
-          classification: "confirmed",
-          clarificationNeeded: undefined,
-        },
-      ],
     });
   }
 
@@ -427,7 +450,7 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
         items={analysis.unclearRequirements}
         onUpdate={updateUnclear}
         onDelete={deleteUnclear}
-        onMoveToConfirmed={moveToConfirmed}
+        onToggleManualAccept={toggleManualAccept}
       />
 
       <MissingDecisions

@@ -2,6 +2,13 @@ export const REQUEST_LIMITS = {
   MIN_LENGTH: 20,
   MAX_LENGTH: 15000,
   RECOMMENDED_MIN: 80,
+  /** Raw HTTP JSON body cap (bytes) enforced before full JSON parsing. */
+  MAX_BODY_BYTES: 65536,
+} as const;
+
+export const RATE_LIMIT_DEFAULTS = {
+  MAX_REQUESTS: 5,
+  WINDOW_SECONDS: 60,
 } as const;
 
 export const API_ROUTES = {
@@ -10,7 +17,13 @@ export const API_ROUTES = {
 } as const;
 
 export const DEFAULT_GEMINI_MODEL = "gemini-helium";
-export const DEFAULT_GEMINI_TIMEOUT_MS = 45000;
+export const ROUTE_MAX_DURATION_MS = 60000;
+/** Leaves ~8s headroom inside the 60s route limit for parsing, normalization, and response. */
+export const DEFAULT_ROUTE_BUDGET_MS = 52000;
+export const DEFAULT_PRIMARY_TIMEOUT_MS = 34000;
+export const DEFAULT_AUDIT_TIMEOUT_MS = 14000;
+export const MIN_AUDIT_BUDGET_MS = 3500;
+export const DEFAULT_GEMINI_TIMEOUT_MS = DEFAULT_PRIMARY_TIMEOUT_MS;
 
 export const CLASSIFICATION_META = {
   confirmed: {

@@ -59,7 +59,7 @@ export function ConfirmedRequirements({
               variant="confirmed"
               onUpdate={onUpdate}
               onDelete={onDelete}
-              onMove={onMoveToUnclear}
+              onMoveToUnclear={onMoveToUnclear}
             />
           ))}
         </div>
