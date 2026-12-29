@@ -1,0 +1,265 @@
+"use client";
+
+import { useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  Pencil,
+  Quote,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { RequirementItem } from "@/types";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils/cn";
+
+interface RequirementEditorRowProps {
+  item: RequirementItem;
+  variant: "confirmed" | "unclear";
+  onUpdate: (updated: RequirementItem) => void;
+  onDelete: (id: string) => void;
+  onMove: (id: string) => void;
+}
+
+export function RequirementEditorRow({
+  item,
+  variant,
+  onUpdate,
+  onDelete,
+  onMove,
+}: RequirementEditorRowProps) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(item.title);
+  const [statement, setStatement] = useState(item.statement);
+  const [category, setCategory] = useState(item.category);
+  const [clarification, setClarification] = useState(item.clarificationNeeded ?? "");
+
+  function startEdit() {
+    setTitle(item.title);
+    setStatement(item.statement);
+    setCategory(item.category);
+    setClarification(item.clarificationNeeded ?? "");
+    setEditing(true);
+  }
+
+  function saveEdit() {
+    const cleanTitle = title.trim();
+    const cleanStatement = statement.trim();
+    if (!cleanTitle || !cleanStatement) return;
+    onUpdate({
+      ...item,
+      title: cleanTitle,
+      statement: cleanStatement,
+      category: category.trim() || "Scope",
+      clarificationNeeded:
+        variant === "unclear" ? clarification.trim() || undefined : item.clarificationNeeded,
+    });
+    setEditing(false);
+  }
+
+  const isQuoteVerified = item.evidence.sourceSpan.verified;
+  const semanticStatus = item.evidence.semanticSupport.status;
+
+  return (
+    <article
+      className="rounded-md border border-border bg-surface p-4 transition-colors hover:border-border-strong"
+      data-testid={`requirement-${variant}-${item.id}`}
+    >
+      {editing ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Title
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary focus:bg-surface"
+                aria-label="Edit requirement title"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Category
+              </label>
+              <input
+                type="text"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary focus:bg-surface"
+                aria-label="Edit requirement category"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              Requirement statement
+            </label>
+            <textarea
+              value={statement}
+              onChange={(e) => setStatement(e.target.value)}
+              rows={2}
+              className="w-full resize-y rounded-md border border-border bg-background px-3 py-1.5 text-sm leading-relaxed text-foreground focus:border-primary focus:bg-surface"
+              aria-label="Edit requirement statement"
+            />
+          </div>
+          {variant === "unclear" ? (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Clarification needed
+              </label>
+              <input
+                type="text"
+                value={clarification}
+                onChange={(e) => setClarification(e.target.value)}
+                className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary focus:bg-surface"
+                aria-label="Edit clarification needed"
+              />
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={saveEdit}
+              disabled={!title.trim() || !statement.trim()}
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              Save changes
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-semibold text-foreground">
+                  {item.title}
+                </h4>
+                <Badge variant="outline">{item.category}</Badge>
+                {item.originalClassification !== item.classification && item.downgradeReason ? (
+                  <Badge variant="unclear">Downgraded from confirmed</Badge>
+                ) : null}
+              </div>
+              <p className="mt-1.5 text-sm leading-6 text-slate-700">
+                {item.statement}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onMove(item.id)}
+                title={
+                  variant === "confirmed"
+                    ? "Move to Unclear Requirements"
+                    : "Move to Confirmed Requirements"
+                }
+              >
+                {variant === "confirmed" ? (
+                  <>
+                    <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Mark unclear</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Confirm</span>
+                  </>
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={startEdit}
+                aria-label={`Edit ${item.title}`}
+                title="Edit"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => onDelete(item.id)}
+                aria-label={`Delete ${item.title}`}
+                title="Remove"
+                className="text-muted-foreground hover:bg-missing-bg hover:text-missing-text"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
+          <blockquote
+            className={cn(
+              "mt-3 rounded-r-md border-l-2 bg-background px-3 py-2",
+              variant === "confirmed" ? "border-confirmed" : "border-unclear"
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1 uppercase tracking-wide">
+                <Quote className="h-3 w-3" aria-hidden="true" />
+                Supporting quotation
+              </span>
+              <span className="inline-flex flex-wrap items-center gap-2">
+                {isQuoteVerified ? (
+                  <span className="inline-flex items-center gap-1 text-confirmed-text">
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    Source verified ({item.evidence.sourceSpan.matchType} &middot; chars{" "}
+                    {item.evidence.sourceSpan.start}&ndash;{item.evidence.sourceSpan.end})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-missing-text">
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                    Quote not matched in source
+                  </span>
+                )}
+                <span aria-hidden="true">&middot;</span>
+                <span
+                  className={cn(
+                    semanticStatus === "supported"
+                      ? "text-confirmed-text"
+                      : semanticStatus === "partial"
+                        ? "text-unclear-text"
+                        : "text-missing-text"
+                  )}
+                  title={item.evidence.semanticSupport.rationale}
+                >
+                  Semantic: {semanticStatus}
+                </span>
+              </span>
+            </div>
+            <p className="mt-1 text-xs leading-5 text-foreground italic">
+              &ldquo;{item.evidence.quote}&rdquo;
+            </p>
+          </blockquote>
+
+          {item.clarificationNeeded ? (
+            <p className="mt-2.5 text-xs text-unclear-text">
+              <span className="font-semibold">Clarification needed:</span>{" "}
+              {item.clarificationNeeded}
+            </p>
+          ) : null}
+
+          {item.downgradeReason ? (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">Verification note:</span>{" "}
+              {item.downgradeReason}
+            </p>
+          ) : null}
+        </>
+      )}
+    </article>
+  );
+}
