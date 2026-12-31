@@ -1,4 +1,11 @@
 export type RequirementClassification = "confirmed" | "unclear";
+export type RequirementKind =
+  | "feature"
+  | "deliverable"
+  | "constraint"
+  | "technology"
+  | "design"
+  | "non_functional";
 export type PriorityLevel = "high" | "medium" | "low";
 export type ImpactLevel = "high" | "medium" | "low";
 export type UncertaintyLevel = "high" | "medium" | "low";
@@ -36,6 +43,8 @@ export interface RequirementItem {
   statement: string;
   /** Original AI-extracted statement preserved when a user edits `statement`. */
   originalStatement?: string;
+  /** Separates requirement kind from evidence classification (Confirmed/Unclear). */
+  kind?: RequirementKind;
   classification: RequirementClassification;
   originalClassification: RequirementClassification;
   downgradeReason?: string;

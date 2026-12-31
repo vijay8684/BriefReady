@@ -16,6 +16,7 @@ export type {
   QuoteMatchType,
   RequirementClassification,
   RequirementItem,
+  RequirementKind,
   SemanticCheckMode,
   SemanticSupportCheck,
   SemanticSupportStatus,
@@ -28,6 +29,29 @@ export interface ApiErrorDetail {
   message: string;
 }
 
+export type {
+  EstimateCurrency,
+  EstimateTask,
+  ExternalExpenseItem,
+  PertSummary,
+  ProjectEstimate,
+} from "@/features/estimation/types/estimate";
+
+export type {
+  ClientQuestionAnswer,
+  ClientRequirementFeedback,
+  ClientResponsePayload,
+  CreatedShareResponse,
+  InterpretationFeedback,
+  OwnerShareStatus,
+  PublicBriefSnapshot,
+  PublicShareView,
+  ShareEventRecord,
+  ShareEventType,
+  ShareSnapshotQuestion,
+  ShareSnapshotRequirement,
+} from "@/features/client-review/types/share";
+
 export interface ApiErrorBody {
   code:
     | "INVALID_INPUT"
@@ -35,6 +59,14 @@ export interface ApiErrorBody {
     | "PAYLOAD_TOO_LARGE"
     | "RATE_LIMITED"
     | "RATE_LIMIT_UNAVAILABLE"
+    | "DATABASE_NOT_CONFIGURED"
+    | "MIGRATION_REQUIRED"
+    | "DATABASE_ERROR"
+    | "UNAUTHORIZED"
+    | "NOT_FOUND"
+    | "LINK_EXPIRED"
+    | "LINK_REVOKED"
+    | "INSUFFICIENT_SCOPE"
     | "AI_NOT_CONFIGURED"
     | "AI_TIMEOUT"
     | "AI_RESPONSE_INVALID"

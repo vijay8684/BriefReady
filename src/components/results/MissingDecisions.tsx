@@ -173,12 +173,9 @@ export function MissingDecisions({
           No missing decisions identified.
         </div>
       ) : (
-        <div className="mt-5 space-y-3.5">
+        <div className="mt-4 divide-y divide-border">
           {items.map((item) => (
-            <article
-              key={item.id}
-              className="rounded-md border border-border bg-surface p-4 sm:p-5"
-            >
+            <article key={item.id} className="py-4 first:pt-1 last:pb-0">
               {editingId === item.id ? (
                 <div className="space-y-3">
                   <div className="grid gap-3 sm:grid-cols-3">

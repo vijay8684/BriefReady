@@ -16,6 +16,14 @@ export const analyzeRequestSchema = z.object({
 });
 
 export const classificationSchema = z.enum(["confirmed", "unclear"]);
+export const requirementKindSchema = z.enum([
+  "feature",
+  "deliverable",
+  "constraint",
+  "technology",
+  "design",
+  "non_functional",
+]);
 export const levelSchema = z.enum(["high", "medium", "low"]);
 export const semanticStatusSchema = z.enum(["supported", "partial", "unsupported"]);
 export const deliverableStatusSchema = z.enum(["included", "conditional"]);
@@ -34,6 +42,7 @@ export const rawGeminiRequirementSchema = z.object({
   tempId: z.string().min(1).max(64),
   title: z.string().min(2).max(160),
   statement: z.string().min(5).max(800),
+  kind: requirementKindSchema.optional(),
   classification: classificationSchema,
   category: z.string().min(2).max(60),
   quote: z.string().min(1).max(1200),
@@ -122,6 +131,7 @@ export const requirementItemSchema = z.object({
   title: z.string(),
   statement: z.string(),
   originalStatement: z.string().optional(),
+  kind: requirementKindSchema.optional(),
   classification: classificationSchema,
   originalClassification: classificationSchema,
   downgradeReason: z.string().optional(),

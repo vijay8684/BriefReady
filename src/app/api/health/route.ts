@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getGeminiConfig, isGeminiConfigured } from "@/server/ai/gemini-client";
 import { isRateLimitConfigured } from "@/server/security/rate-limit";
+import { isSupabaseConfigured } from "@/server/db/supabase-admin";
 import type { ApiResponse } from "@/types";
 import { createId } from "@/lib/utils/id";
 
@@ -12,6 +13,7 @@ interface HealthData {
   timestamp: string;
   geminiConfigured: boolean;
   rateLimitConfigured: boolean;
+  supabaseConfigured: boolean;
   model: string;
 }
 
@@ -26,6 +28,7 @@ export async function GET() {
       timestamp: new Date().toISOString(),
       geminiConfigured: isGeminiConfigured(),
       rateLimitConfigured: isRateLimitConfigured(),
+      supabaseConfigured: isSupabaseConfigured(),
       model,
     },
   };

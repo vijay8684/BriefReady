@@ -178,8 +178,14 @@ describe("AnalysisResults evidence integrity & PDF export", () => {
     expect(
       screen.getByText(/Original supporting quotation \(pre-edit\)/i)
     ).toBeInTheDocument();
+    // Technical pre-edit verification details live behind the collapsed toggle
+    const unclearRow = screen.getByTestId("requirement-unclear-req_1");
     expect(
-      screen.getByText(/Re-verification required \(prior: supported\)/i)
+      within(unclearRow).queryByText(/Re-verification required \(prior: supported\)/i)
+    ).toBeNull();
+    await user.click(within(unclearRow).getByRole("button", { name: /Evidence details/i }));
+    expect(
+      within(unclearRow).getByText(/Re-verification required \(prior: supported\)/i)
     ).toBeInTheDocument();
   });
 

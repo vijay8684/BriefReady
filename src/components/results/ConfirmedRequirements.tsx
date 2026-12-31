@@ -27,31 +27,34 @@ export function ConfirmedRequirements({
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex items-center gap-2.5">
-          <CheckCircle2 className="h-5 w-5 text-confirmed" aria-hidden="true" />
-          <h3 id="confirmed-heading" className="text-base font-semibold text-foreground">
-            Confirmed Requirements
-          </h3>
-          <Badge variant="confirmed">{items.length}</Badge>
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-confirmed" aria-hidden="true" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="confirmed-heading" className="text-base font-semibold text-foreground">
+                Confirmed &mdash; Clearly requested
+              </h3>
+              <Badge variant="confirmed">{items.length}</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              The client explicitly requested these items, and their supporting evidence has been checked.
+            </p>
+          </div>
         </div>
         <CopyButton
           text={formatRequirementsSection(
             `Confirmed Requirements (${items.length})`,
             items
           )}
-          label="Copy section"
+          label="Copy"
         />
       </div>
 
-      <p className="mt-3 text-xs text-muted-foreground">
-        Explicitly stated in the original client request and verified with both source matching and semantic support checks.
-      </p>
-
       {items.length === 0 ? (
         <div className="mt-4 rounded-md border border-dashed border-border bg-background px-4 py-6 text-center text-sm text-muted-foreground">
-          No confirmed requirements remain. Items downgraded due to insufficient evidence appear in Unclear Requirements.
+          No clearly confirmed items yet. Items that still need detail appear below under Unclear.
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-2 divide-y divide-border">
           {items.map((item) => (
             <RequirementEditorRow
               key={item.id}

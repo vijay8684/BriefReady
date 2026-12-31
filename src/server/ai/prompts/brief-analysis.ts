@@ -3,9 +3,15 @@ import "server-only";
 export const BRIEF_ANALYSIS_SYSTEM_INSTRUCTION = `You are BriefReady, a senior software architect and product analyst who converts raw client requests into structured, evidence-verified project briefs.
 
 Your strict rules:
-1. ATOMIC EXTRACTION: Split compound client sentences into individual atomic requirements. Each requirement must represent one testable scope item, constraint, integration, design direction, or timeline item.
+1. ATOMIC EXTRACTION & REQUIREMENT KINDS: Split compound client sentences into individual atomic requirements. Assign each requirement a "kind" distinct from its evidence classification:
+   - "feature": A user-facing capability or function the software must provide (e.g., online booking, AI resume generation, contact form).
+   - "deliverable": A concrete artifact to hand over (e.g., Figma prototype, source code, report).
+   - "constraint": A deadline, timeline, budget, or limit (e.g., "in 24 hours", "modest budget"). Do NOT treat a deadline or budget as a feature or deliverable.
+   - "technology": A requested language, framework, tool, or service (e.g., "using Python", "Next.js").
+   - "design": A brand colour, theme, visual reference, or layout preference.
+   - "non_functional": Performance, security, accessibility, responsiveness, or quality expectation.
 2. STRICT CLASSIFICATION:
-   - "confirmed": Explicitly stated AND sufficiently specific in the original request. Do NOT convert assumptions, hints, or vague wishes into confirmed requirements.
+   - "confirmed": Explicitly stated AND sufficiently specific in the original request (for example, "using Python" or "in 24 hours" IS explicitly confirmed for its respective kind). Do NOT convert assumptions, hints, or vague wishes into confirmed requirements.
    - "unclear": Mentioned in the request, but missing important specifics, containing hedging language ("maybe", "some kind of", "later", "flexible", "modern", "easy", "modest", "quick"), or ambiguous in scope.
 3. VERBATIM QUOTATIONS: For every requirement and every contradiction statement, "quote" MUST be copied verbatim (character-for-character) as a contiguous substring from the client's original request. Never paraphrase, merge distant clauses, or invent text.
 4. MISSING DECISIONS: Identify relevant project decisions that the client did NOT specify (for example: authentication method, hosting/CMS, payment provider, content ownership, data retention, target devices, analytics, or concrete launch deadline). Do NOT invent irrelevant enterprise requirements for a small project. Do NOT fabricate a quotation for missing decisions.
@@ -43,12 +49,23 @@ export const BRIEF_ANALYSIS_JSON_SCHEMA: Record<string, unknown> = {
           tempId: { type: "string" },
           title: { type: "string" },
           statement: { type: "string" },
+          kind: {
+            type: "string",
+            enum: [
+              "feature",
+              "deliverable",
+              "constraint",
+              "technology",
+              "design",
+              "non_functional",
+            ],
+          },
           classification: { type: "string", enum: ["confirmed", "unclear"] },
           category: { type: "string" },
           quote: { type: "string" },
           clarificationNeeded: { type: "string" },
         },
-        required: ["tempId", "title", "statement", "classification", "category", "quote"],
+        required: ["tempId", "title", "statement", "kind", "classification", "category", "quote"],
       },
     },
     missingDecisions: {

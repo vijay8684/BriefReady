@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { analyzeRequestSchema } from "@/lib/schemas/analysis";
 import {
   AnalysisApiError,
@@ -14,7 +14,9 @@ export interface BriefAnalysisErrorState {
   details?: string[];
 }
 
-export function useBriefAnalysis() {
+export function useBriefAnalysis(options?: {
+  onAnalysisCreated?: (result: BriefAnalysisResult) => void;
+}) {
   const [requestText, setRequestTextState] = useState("");
   const [status, setStatus] = useState<BriefAnalysisStatus>("idle");
   const [analysis, setAnalysis] = useState<BriefAnalysisResult | null>(null);
@@ -23,6 +25,10 @@ export function useBriefAnalysis() {
 
   const inFlightRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const onCreatedRef = useRef(options?.onAnalysisCreated);
+  useEffect(() => {
+    onCreatedRef.current = options?.onAnalysisCreated;
+  }, [options?.onAnalysisCreated]);
 
   const setRequestText = useCallback((value: string) => {
     setRequestTextState(value);
@@ -56,6 +62,7 @@ export function useBriefAnalysis() {
       );
       setAnalysis(result);
       setStatus("success");
+      onCreatedRef.current?.(result);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setStatus(analysis ? "success" : "idle");
@@ -100,6 +107,19 @@ export function useBriefAnalysis() {
     setRequestTextState("");
   }, []);
 
+  const loadSavedAnalysis = useCallback(
+    (savedRequest: string, savedAnalysis: BriefAnalysisResult) => {
+      abortControllerRef.current?.abort();
+      inFlightRef.current = false;
+      setRequestTextState(savedRequest);
+      setAnalysis(savedAnalysis);
+      setError(null);
+      setValidationError(null);
+      setStatus("success");
+    },
+    []
+  );
+
   return {
     requestText,
     setRequestText,
@@ -110,6 +130,7 @@ export function useBriefAnalysis() {
     validationError,
     submit,
     updateAnalysis,
+    loadSavedAnalysis,
     dismissError,
     reset,
   };

@@ -24,8 +24,7 @@ export interface RateLimitEvaluator {
   }>;
 }
 
-let cachedLimiter: RateLimitEvaluator | null = null;
-let cachedConfigKey = "";
+const cachedLimiters = new Map<string, RateLimitEvaluator>();
 let devWarningEmitted = false;
 
 export function isRateLimitConfigured(): boolean {
@@ -81,51 +80,53 @@ export function extractClientIp(request: Request): string {
   return "unknown";
 }
 
-function getSharedRateLimiter(): RateLimitEvaluator | null {
-  const { url, token, maxRequests, windowSeconds } = getRateLimitConfig();
+function getSharedRateLimiter(
+  scope: string,
+  maxRequests: number,
+  windowSeconds: number
+): RateLimitEvaluator | null {
+  const { url, token } = getRateLimitConfig();
   if (!url || !token) return null;
 
-  const key = `${url}|${maxRequests}|${windowSeconds}`;
-  if (cachedLimiter && cachedConfigKey === key) {
-    return cachedLimiter;
-  }
+  const key = `${url}|${scope}|${maxRequests}|${windowSeconds}`;
+  const existing = cachedLimiters.get(key);
+  if (existing) return existing;
 
   const redis = new Redis({ url, token });
-  cachedLimiter = new Ratelimit({
+  const limiter = new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(maxRequests, `${windowSeconds} s`),
-    prefix: "briefready:ratelimit:analyze",
+    prefix: `briefready:ratelimit:${scope}`,
     analytics: false,
   });
-  cachedConfigKey = key;
-  return cachedLimiter;
+  cachedLimiters.set(key, limiter);
+  return limiter;
 }
 
 /**
- * Shared IP-based rate limiter backed by Upstash Redis.
- *
- * Production safety: fails closed (HTTP 503) when Upstash credentials are
- * missing or the store errors in production/Vercel runtimes. Never relies on
- * an in-memory Map as production protection.
+ * Shared IP-based rate limiter backed by Upstash Redis for any endpoint scope.
+ * Fails closed (HTTP 503) in production/Vercel when credentials are missing or Redis errors.
  */
-export async function checkAnalyzeRateLimit(
+export async function checkScopedRateLimit(
   request: Request,
+  scope: { name: string; maxRequests: number; windowSeconds: number },
   injectedLimiter?: RateLimitEvaluator | null,
   options?: { isProduction?: boolean }
 ): Promise<RateLimitResult> {
-  const { maxRequests, windowSeconds } = getRateLimitConfig();
   const isProd = options?.isProduction ?? isProductionRuntime();
   const limiter =
-    injectedLimiter !== undefined ? injectedLimiter : getSharedRateLimiter();
+    injectedLimiter !== undefined
+      ? injectedLimiter
+      : getSharedRateLimiter(scope.name, scope.maxRequests, scope.windowSeconds);
 
   if (!limiter) {
     if (isProd) {
       return {
         allowed: false,
         status: 503,
-        limit: maxRequests,
+        limit: scope.maxRequests,
         remaining: 0,
-        resetMs: Date.now() + windowSeconds * 1000,
+        resetMs: Date.now() + scope.windowSeconds * 1000,
         code: "RATE_LIMIT_UNAVAILABLE",
         message:
           "Rate limiting is not configured on this production deployment. Please contact the administrator.",
@@ -142,9 +143,9 @@ export async function checkAnalyzeRateLimit(
     return {
       allowed: true,
       status: 200,
-      limit: maxRequests,
-      remaining: maxRequests,
-      resetMs: Date.now() + windowSeconds * 1000,
+      limit: scope.maxRequests,
+      remaining: scope.maxRequests,
+      resetMs: Date.now() + scope.windowSeconds * 1000,
       skipped: true,
     };
   }
@@ -166,7 +167,7 @@ export async function checkAnalyzeRateLimit(
         resetMs: result.reset,
         retryAfterSeconds,
         code: "RATE_LIMITED",
-        message: `Rate limit exceeded. Please wait ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"} before analysing another request.`,
+        message: `Rate limit exceeded. Please wait ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"} before trying again.`,
       };
     }
 
@@ -181,14 +182,28 @@ export async function checkAnalyzeRateLimit(
     return {
       allowed: false,
       status: 503,
-      limit: maxRequests,
+      limit: scope.maxRequests,
       remaining: 0,
-      resetMs: Date.now() + windowSeconds * 1000,
+      resetMs: Date.now() + scope.windowSeconds * 1000,
       code: "RATE_LIMIT_UNAVAILABLE",
       message:
         "Rate-limit protection is temporarily unavailable. Please try again shortly.",
     };
   }
+}
+
+export async function checkAnalyzeRateLimit(
+  request: Request,
+  injectedLimiter?: RateLimitEvaluator | null,
+  options?: { isProduction?: boolean }
+): Promise<RateLimitResult> {
+  const { maxRequests, windowSeconds } = getRateLimitConfig();
+  return checkScopedRateLimit(
+    request,
+    { name: "analyze", maxRequests, windowSeconds },
+    injectedLimiter,
+    options
+  );
 }
 
 export function buildRateLimitHeaders(result: RateLimitResult): HeadersInit {

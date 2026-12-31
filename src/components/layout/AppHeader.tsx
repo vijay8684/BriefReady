@@ -1,13 +1,22 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ShieldCheck } from "lucide-react";
+import { History, ShieldCheck } from "lucide-react";
 
 interface AppHeaderProps {
   onReset?: () => void;
   showNewBrief?: boolean;
+  onOpenHistory?: () => void;
+  historyCount?: number;
+  unreadResponsesCount?: number;
 }
 
-export function AppHeader({ onReset, showNewBrief = false }: AppHeaderProps) {
+export function AppHeader({
+  onReset,
+  showNewBrief = false,
+  onOpenHistory,
+  historyCount = 0,
+  unreadResponsesCount = 0,
+}: AppHeaderProps) {
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-xs">
       <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -41,7 +50,30 @@ export function AppHeader({ onReset, showNewBrief = false }: AppHeaderProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          {onOpenHistory ? (
+            <button
+              type="button"
+              onClick={onOpenHistory}
+              className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-subtle"
+            >
+              <History className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>History</span>
+              {historyCount > 0 ? (
+                <span className="text-[11px] text-muted-foreground">
+                  ({historyCount})
+                </span>
+              ) : null}
+              {unreadResponsesCount > 0 ? (
+                <span
+                  className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-missing px-1 text-[10px] font-semibold text-white"
+                  aria-label={`${unreadResponsesCount} new client responses`}
+                >
+                  {unreadResponsesCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           {showNewBrief && onReset ? (
             <button
               type="button"
@@ -51,7 +83,7 @@ export function AppHeader({ onReset, showNewBrief = false }: AppHeaderProps) {
               New analysis
             </button>
           ) : (
-            <span className="text-xs font-medium text-muted-foreground">
+            <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
               Client Request &rarr; Structured Brief
             </span>
           )}

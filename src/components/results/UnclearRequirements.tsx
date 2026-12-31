@@ -27,31 +27,34 @@ export function UnclearRequirements({
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex items-center gap-2.5">
-          <AlertTriangle className="h-5 w-5 text-unclear" aria-hidden="true" />
-          <h3 id="unclear-heading" className="text-base font-semibold text-foreground">
-            Unclear Requirements
-          </h3>
-          <Badge variant="unclear">{items.length}</Badge>
+          <AlertTriangle className="h-5 w-5 shrink-0 text-unclear" aria-hidden="true" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="unclear-heading" className="text-base font-semibold text-foreground">
+                Unclear &mdash; Needs clarification
+              </h3>
+              <Badge variant="unclear">{items.length}</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              The client mentioned these items, but important details are still missing.
+            </p>
+          </div>
         </div>
         <CopyButton
           text={formatRequirementsSection(
             `Unclear Requirements (${items.length})`,
             items
           )}
-          label="Copy section"
+          label="Copy"
         />
       </div>
 
-      <p className="mt-3 text-xs text-muted-foreground">
-        Mentioned in the request but missing concrete detail, certainty, or sufficiently strong supporting evidence.
-      </p>
-
       {items.length === 0 ? (
         <div className="mt-4 rounded-md border border-dashed border-border bg-background px-4 py-6 text-center text-sm text-muted-foreground">
-          No unclear requirements identified.
+          No unclear items identified.
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-2 divide-y divide-border">
           {items.map((item) => (
             <RequirementEditorRow
               key={item.id}
