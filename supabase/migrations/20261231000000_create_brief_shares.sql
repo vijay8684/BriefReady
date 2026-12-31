@@ -72,3 +72,8 @@ alter table public.brief_share_events enable row level security;
 
 revoke all on table public.brief_shares from anon, authenticated;
 revoke all on table public.brief_share_events from anon, authenticated;
+
+-- Explicit least-privilege grants for the server-only service_role client
+grant usage on schema public to service_role;
+grant select, insert, update on table public.brief_shares to service_role;
+grant select, insert on table public.brief_share_events to service_role;
