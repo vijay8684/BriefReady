@@ -81,12 +81,20 @@ export function RequirementEditorRow({
 
   const isQuoteVerified = item.evidence.sourceSpan.verified;
   const semanticStatus = item.evidence.semanticSupport.status;
+  const isFallbackCheck =
+    item.evidence.semanticSupport.checkedBy === "heuristic_fallback";
   const isStale = Boolean(item.evidenceStale);
   const isManuallyAccepted = item.manualDecision === "accepted";
 
+  const semanticLabel = isFallbackCheck && semanticStatus !== "unsupported"
+    ? "Not independently verified"
+    : semanticStatus === "unsupported"
+      ? "Semantically unsupported"
+      : `Semantic: ${semanticStatus}`;
+
   return (
     <article
-      className="rounded-md border border-border bg-surface p-4 transition-colors hover:border-border-strong"
+      className="rounded-md border border-border bg-surface p-4 sm:p-5 transition-colors hover:border-border-strong"
       data-testid={`requirement-${variant}-${item.id}`}
     >
       {editing ? (
@@ -296,15 +304,17 @@ export function RequirementEditorRow({
                 ) : (
                   <span
                     className={cn(
-                      semanticStatus === "supported"
-                        ? "text-confirmed-text"
-                        : semanticStatus === "partial"
+                      semanticStatus === "unsupported"
+                        ? "text-missing-text"
+                        : isFallbackCheck
                           ? "text-unclear-text"
-                          : "text-missing-text"
+                          : semanticStatus === "supported"
+                            ? "text-confirmed-text"
+                            : "text-unclear-text"
                     )}
                     title={item.evidence.semanticSupport.rationale}
                   >
-                    Semantic: {semanticStatus}
+                    {semanticLabel}
                   </span>
                 )}
               </span>

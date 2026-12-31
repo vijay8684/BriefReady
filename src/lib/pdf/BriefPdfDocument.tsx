@@ -250,6 +250,14 @@ function RequirementList({
               {item.evidence.sourceSpan.verified
                 ? ` · ${item.evidenceStale ? "Original source matched" : "Verified"} (${item.evidence.sourceSpan.matchType})`
                 : " · Unverified in source"}
+              {!item.evidenceStale
+                ? item.evidence.semanticSupport.checkedBy === "heuristic_fallback" &&
+                  item.evidence.semanticSupport.status !== "unsupported"
+                  ? " · Not independently verified"
+                  : item.evidence.semanticSupport.status === "unsupported"
+                    ? " · Semantically unsupported"
+                    : ` · Semantic: ${item.evidence.semanticSupport.status}`
+                : ""}
             </Text>
             <Text style={styles.quoteText}>&ldquo;{item.evidence.quote}&rdquo;</Text>
           </View>

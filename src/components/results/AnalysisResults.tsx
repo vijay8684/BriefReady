@@ -228,7 +228,7 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Brief header + primary export actions */}
       <section className="rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

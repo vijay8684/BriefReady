@@ -16,7 +16,8 @@ export const API_ROUTES = {
   HEALTH: "/api/health",
 } as const;
 
-export const DEFAULT_GEMINI_MODEL = "gemini-helium";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_AUDIT_MODEL = "gemini-3.5-flash-lite";
 export const ROUTE_MAX_DURATION_MS = 60000;
 /** Leaves ~8s headroom inside the 60s route limit for parsing, normalization, and response. */
 export const DEFAULT_ROUTE_BUDGET_MS = 52000;

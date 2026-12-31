@@ -59,7 +59,7 @@ describe("verifySemanticSupport", () => {
     expect(result.rationale.toLowerCase()).toContain("tentative");
   });
 
-  it("flags an unrelated verbatim quote as unsupported", () => {
+  it("marks unrelated low-overlap quote as partial (not proof of contradiction)", () => {
     const span = verifyQuotation(
       source,
       "receive an automated confirmation email"
@@ -71,7 +71,9 @@ describe("verifySemanticSupport", () => {
       sourceSpan: span,
     });
 
-    expect(result.status).toBe("unsupported");
+    expect(result.status).toBe("partial");
+    expect(result.checkedBy).toBe("heuristic_fallback");
+    expect(result.rationale.toLowerCase()).toContain("not proof of contradiction");
   });
 
   it("accepts clean Gemini 'supported' verdict when heuristics detect no defect", async () => {

@@ -145,7 +145,7 @@ const MOCK_ANALYSIS = {
 test("validates input, handles errors, enforces evidence integrity on edits, and exports PDF", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/", { waitUntil: "networkidle" });
 
   // Empty state visible
   await expect(

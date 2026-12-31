@@ -64,7 +64,12 @@ const NEGATION_PATTERNS = [
   /\bnot support\b/i,
   /\bnever\b/i,
   /\bwithout\b/i,
-  /\bexclude\b/i,
+  /\bexclude[sd]?\b/i,
+  /\bexclusion\b/i,
+  /\bout of scope\b/i,
+  /\bnot supported\b/i,
+  /\bnot offered\b/i,
+  /\bnot included\b/i,
   /\bavoid\b/i,
   /\bno\s+(?:[a-z]+\s+){0,1}(?:payment|stripe|login|sso|portal|billing|app|integration|ads|tracking|email|sms)\b/i,
 ];
@@ -179,11 +184,13 @@ export function evaluateHeuristicSemanticSupport(
   const overlap = computeLexicalOverlap(item.statement, item.sourceSpan.quote);
 
   if (overlap < 0.2) {
+    // Low lexical overlap alone is NOT proof of semantic contradiction
+    // (paraphrasing/synonyms can lower token overlap); keep as partial for review.
     return {
-      status: "unsupported",
-      confidence: "medium",
+      status: "partial",
+      confidence: "low",
       rationale:
-        "Very low concept overlap between the proposed requirement and its quoted excerpt.",
+        "Not independently verified; low wording overlap with the quoted excerpt requires manual review (not proof of contradiction).",
       checkedBy: "heuristic_fallback",
     };
   }
@@ -212,7 +219,7 @@ export function evaluateHeuristicSemanticSupport(
     status: "partial",
     confidence: "low",
     rationale:
-      "Independent semantic audit was unavailable; heuristic checks found no obvious conflict, so manual review is required before confirming.",
+      "Not independently verified; heuristic checks found no obvious conflict, so review is required before confirming.",
     checkedBy: "heuristic_fallback",
   };
 }
@@ -392,9 +399,21 @@ export async function verifySemanticSupportBatch(
         `Semantic audit omitted ${validatedAudit.missingIds.length} requirement${validatedAudit.missingIds.length === 1 ? "" : "s"}; unverified items remain Unclear pending review.`
       );
     }
-  } catch {
+  } catch (err: unknown) {
+    const category =
+      err && typeof err === "object" && "category" in err
+        ? String((err as { category?: unknown }).category)
+        : "unknown";
+    const reasonLabel =
+      category === "timeout"
+        ? "timed out"
+        : category === "rate_limit" || category === "quota"
+          ? "hit the Gemini API rate limit or quota"
+          : category === "auth"
+            ? "failed API authentication"
+            : "was unavailable";
     warnings.push(
-      "Independent semantic audit was unavailable or timed out; potentially confirmed requirements remain Unclear pending review."
+      `Independent semantic audit ${reasonLabel} (category: ${category}); potentially confirmed requirements are kept in Unclear and marked not independently verified.`
     );
   }
 

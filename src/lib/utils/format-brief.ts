@@ -27,6 +27,14 @@ export function formatRequirementsSection(
       parts.push(`   Original evidence quote (pre-edit): "${item.evidence.quote}"`);
     } else {
       parts.push(`   Evidence quote: "${item.evidence.quote}"`);
+      if (
+        item.evidence.semanticSupport.checkedBy === "heuristic_fallback" &&
+        item.evidence.semanticSupport.status !== "unsupported"
+      ) {
+        parts.push(`   Semantic check: Not independently verified`);
+      } else if (item.evidence.semanticSupport.status === "unsupported") {
+        parts.push(`   Semantic check: Semantically unsupported`);
+      }
     }
     if (item.manualDecision === "accepted") {
       parts.push(`   Manual user decision: Accepted (separate from evidence verification)`);
