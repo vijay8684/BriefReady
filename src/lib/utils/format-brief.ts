@@ -9,6 +9,10 @@ import type {
   ProjectEstimate,
   RequirementItem,
 } from "@/types";
+import type {
+  ProjectExecutionPlan,
+  ScopeApprovalRecord,
+} from "@/features/execution-plan/types/plan";
 import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
 
 export function formatRequirementsSection(
@@ -188,11 +192,40 @@ export function formatEstimateSection(estimate: ProjectEstimate): string {
   return lines.join("\n");
 }
 
+export function formatExecutionPlanSection(plan: ProjectExecutionPlan): string {
+  const lines = [
+    `Project Execution Plan (${plan.projectType})`,
+    plan.overview,
+    "",
+    "Technology Stack Recommendations:",
+    ...plan.techStack.map(
+      (t) =>
+        `- ${t.layer}: ${t.recommended} [${t.approvalStatus}]${t.quote ? ` (Quote: "${t.quote}")` : ""}`
+    ),
+    "",
+    `UI/UX & Theme Direction [${plan.designDirection.approvalStatus}]:`,
+    `- Mood: ${plan.designDirection.proposedDirection.mood}`,
+    `- Colours: ${plan.designDirection.proposedDirection.colors}`,
+    `- Typography: ${plan.designDirection.proposedDirection.typography}`,
+    `- Layout: ${plan.designDirection.proposedDirection.layout}`,
+    "",
+    "Development Sequence:",
+    ...plan.steps.map((s) => {
+      const deps = s.dependencies.length ? ` | Depends on: ${s.dependencies.join(", ")}` : "";
+      const links = s.linkedRequirementIds.length ? ` | Reqs: ${s.linkedRequirementIds.join(", ")}` : "";
+      return `${s.stepNumber}. [${s.status}] ${s.title} (${s.phase} · ${s.origin}${links}${deps})\n   Do: ${s.whatToDo}\n   Done when: ${s.completionCriteria}`;
+    }),
+  ];
+  return lines.join("\n");
+}
+
 export function formatCompleteBrief(
   analysis: BriefAnalysisResult,
   extras?: {
     estimate?: ProjectEstimate | null;
     shareStatus?: OwnerShareStatus | null;
+    executionPlan?: ProjectExecutionPlan | null;
+    scopeApprovals?: Record<string, ScopeApprovalRecord>;
   }
 ): string {
   const sections = [
@@ -233,6 +266,10 @@ export function formatCompleteBrief(
   );
   if (responseText) {
     sections.push("", responseText);
+  }
+
+  if (extras?.executionPlan) {
+    sections.push("", formatExecutionPlanSection(extras.executionPlan));
   }
 
   if (extras?.estimate) {

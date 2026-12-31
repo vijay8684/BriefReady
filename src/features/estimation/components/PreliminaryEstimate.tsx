@@ -19,8 +19,10 @@ import type {
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { ProjectExecutionPlan } from "@/features/execution-plan/types/plan";
 import {
   CURRENCY_SYMBOL,
+  buildEstimateFromExecutionPlan,
   calculateEstimateSummary,
   formatMoney,
   validateTaskHours,
@@ -30,6 +32,7 @@ import { createId } from "@/lib/utils/id";
 interface PreliminaryEstimateProps {
   analysis: BriefAnalysisResult;
   estimate: ProjectEstimate | null;
+  executionPlan?: ProjectExecutionPlan | null;
   onChange: (estimate: ProjectEstimate | null) => void;
 }
 
@@ -38,6 +41,7 @@ const CURRENCIES: EstimateCurrency[] = ["INR", "USD", "EUR", "GBP"];
 export function PreliminaryEstimate({
   analysis,
   estimate,
+  executionPlan,
   onChange,
 }: PreliminaryEstimateProps) {
   const [loading, setLoading] = useState(false);
@@ -211,29 +215,43 @@ export function PreliminaryEstimate({
             </p>
           </div>
         </div>
-        <Button
-          size="sm"
-          variant={estimate ? "secondary" : "default"}
-          onClick={handleGenerateEstimate}
-          disabled={loading || verifiedConfirmed.length === 0}
-        >
-          {loading ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Generating...
-            </>
-          ) : estimate ? (
-            <>
+        <div className="flex flex-wrap items-center gap-2">
+          {executionPlan && executionPlan.steps.length > 0 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                onChange(buildEstimateFromExecutionPlan(executionPlan, estimate))
+              }
+            >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Regenerate WBS
-            </>
-          ) : (
-            <>
-              <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
-              Generate estimate
-            </>
-          )}
-        </Button>
+              Sync from Execution Plan
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant={estimate ? "secondary" : "default"}
+            onClick={handleGenerateEstimate}
+            disabled={loading || verifiedConfirmed.length === 0}
+          >
+            {loading ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                Generating...
+              </>
+            ) : estimate ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Regenerate WBS
+              </>
+            ) : (
+              <>
+                <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+                Generate estimate
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {/* Transparency notice */}

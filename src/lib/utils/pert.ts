@@ -139,6 +139,63 @@ export function computeRequirementFingerprint(req: RequirementItem): string {
   return `${req.classification}|${Boolean(req.evidenceStale)}|${req.statement.trim()}`;
 }
 
+import type { ProjectExecutionPlan } from "@/features/execution-plan/types/plan";
+import type { ProjectEstimate } from "@/features/estimation/types/estimate";
+
+/**
+ * Synchronizes PERT estimate tasks with the Project Execution Plan using the
+ * exact same task IDs. Preserves any freelancer-edited O/M/P hours and flags
+ * changed tasks for review without inventing an hourly rate.
+ */
+export function buildEstimateFromExecutionPlan(
+  plan: ProjectExecutionPlan,
+  existingEstimate: ProjectEstimate | null
+): ProjectEstimate {
+  const existingMap = new Map(
+    (existingEstimate?.tasks ?? []).map((t) => [t.id, t])
+  );
+
+  const tasks: EstimateTask[] = plan.steps
+    .filter((step) => step.origin !== "recommendation" || step.linkedRequirementIds.length > 0)
+    .map((step) => {
+      const prior = existingMap.get(step.id);
+      const o = prior?.optimisticHours ?? step.optimisticHours ?? 2;
+      const m = prior?.mostLikelyHours ?? step.mostLikelyHours ?? Math.max(o, 4);
+      const p = prior?.pessimisticHours ?? step.pessimisticHours ?? Math.max(m, 6);
+
+      return {
+        id: step.id,
+        name: step.title,
+        description: step.whatToDo,
+        linkedRequirementIds: step.linkedRequirementIds,
+        optimisticHours: o,
+        mostLikelyHours: m,
+        pessimisticHours: p,
+        assumptions:
+          prior?.assumptions.length
+            ? prior.assumptions
+            : step.risksOrDecisions.slice(0, 3),
+        dependencies: step.dependencies,
+      };
+    });
+
+  return {
+    id: existingEstimate?.id ?? `est_${plan.id}`,
+    generatedAt: new Date().toISOString(),
+    modelUsed: plan.modelUsed,
+    tasks,
+    hourlyRate: existingEstimate?.hourlyRate ?? null,
+    currency: existingEstimate?.currency ?? "INR",
+    contingencyPercent: existingEstimate?.contingencyPercent ?? 15,
+    externalExpenses: existingEstimate?.externalExpenses ?? [],
+    baselineConfirmedIds: plan.baselineConfirmedIds,
+    baselineRequirementHashes: plan.baselineRequirementHashes,
+    isStale: plan.isStale ?? false,
+    staleReason: plan.staleReason,
+    notes: existingEstimate?.notes,
+  };
+}
+
 /**
  * Checks whether any requirement referenced by an estimate has been edited,
  * invalidated, moved out of Confirmed, or deleted.

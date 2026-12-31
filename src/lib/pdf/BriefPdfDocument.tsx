@@ -7,6 +7,10 @@ import type {
   ProjectEstimate,
   RequirementItem,
 } from "@/types";
+import type {
+  ProjectExecutionPlan,
+  ScopeApprovalRecord,
+} from "@/features/execution-plan/types/plan";
 import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
 
 const COLORS = {
@@ -295,12 +299,16 @@ export interface BriefPdfDocumentProps {
   analysis: BriefAnalysisResult;
   estimate?: ProjectEstimate | null;
   shareStatus?: OwnerShareStatus | null;
+  executionPlan?: ProjectExecutionPlan | null;
+  scopeApprovals?: Record<string, ScopeApprovalRecord>;
 }
 
 export function BriefPdfDocument({
   analysis,
   estimate,
   shareStatus,
+  executionPlan,
+  scopeApprovals,
 }: BriefPdfDocumentProps) {
   const generatedLabel = new Date(analysis.analyzedAt).toLocaleString("en-US", {
     dateStyle: "medium",
@@ -594,6 +602,149 @@ export function BriefPdfDocument({
                 </View>
               );
             })}
+          </View>
+        ) : null}
+
+        {/* Approved Scope Summary */}
+        {scopeApprovals && Object.keys(scopeApprovals).length > 0 ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHeadingRow}>
+              <Text style={styles.sectionHeading}>
+                Freelancer Scope Decisions
+              </Text>
+              <Text
+                style={{
+                  ...styles.sectionBadge,
+                  backgroundColor: COLORS.surface,
+                  color: COLORS.accent,
+                }}
+              >
+                Human Reviewed
+              </Text>
+            </View>
+            {Object.values(scopeApprovals).map((entry) => (
+              <Text
+                key={entry.requirementId}
+                style={{ fontSize: 8.5, marginBottom: 2, color: COLORS.secondary }}
+              >
+                - {entry.requirementId}: {entry.decision.toUpperCase()} (updated{" "}
+                {new Date(entry.updatedAt).toLocaleString("en-US", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+                )
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        {/* Project Execution Plan */}
+        {executionPlan ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHeadingRow}>
+              <Text style={styles.sectionHeading}>
+                Project Execution Plan ({executionPlan.projectType})
+              </Text>
+              <Text
+                style={{
+                  ...styles.sectionBadge,
+                  backgroundColor: COLORS.surface,
+                  color: COLORS.accent,
+                }}
+              >
+                {executionPlan.steps.length} Steps
+              </Text>
+            </View>
+            {executionPlan.isStale ? (
+              <Text style={styles.noteText}>
+                WARNING: {executionPlan.staleReason ?? "Plan may be outdated."}
+              </Text>
+            ) : null}
+            <Text style={{ fontSize: 8.5, color: COLORS.secondary, marginBottom: 6 }}>
+              {executionPlan.overview}
+            </Text>
+
+            <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 3 }}>
+              Technology Stack Recommendations
+            </Text>
+            {executionPlan.techStack.map((tech) => (
+              <View key={tech.id} style={{ marginBottom: 3 }}>
+                <Text style={{ fontSize: 8.2, color: COLORS.ink }}>
+                  - {tech.layer}: {tech.recommended} [{tech.approvalStatus}]
+                </Text>
+                <Text style={{ fontSize: 7.5, color: COLORS.muted, paddingLeft: 8 }}>
+                  {tech.rationale}
+                  {tech.quote ? ` (Source quote: "${tech.quote}")` : ""}
+                </Text>
+              </View>
+            ))}
+
+            <Text
+              style={{
+                fontSize: 9,
+                fontFamily: "Helvetica-Bold",
+                marginTop: 6,
+                marginBottom: 3,
+              }}
+            >
+              UI/UX &amp; Theme Direction [{executionPlan.designDirection.approvalStatus}]
+            </Text>
+            <Text style={{ fontSize: 8, color: COLORS.secondary, marginBottom: 6 }}>
+              Mood: {executionPlan.designDirection.proposedDirection.mood} · Colours:{" "}
+              {executionPlan.designDirection.proposedDirection.colors} · Typography:{" "}
+              {executionPlan.designDirection.proposedDirection.typography} · Layout:{" "}
+              {executionPlan.designDirection.proposedDirection.layout}
+            </Text>
+
+            <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 4 }}>
+              Development Sequence
+            </Text>
+            {executionPlan.steps.map((step) => (
+              <View key={step.id} style={styles.itemCard} wrap={false}>
+                <View style={styles.itemHeaderRow}>
+                  <Text style={styles.itemTitle}>
+                    {step.stepNumber}. {step.title} ({step.phase})
+                  </Text>
+                  <Text style={styles.itemCategory}>
+                    {step.status.toUpperCase()} · {step.origin}
+                  </Text>
+                </View>
+                <Text style={styles.itemBody}>{step.whatToDo}</Text>
+                <Text style={{ fontSize: 7.8, color: COLORS.muted }}>
+                  ID: {step.id}
+                  {step.linkedRequirementIds.length > 0
+                    ? ` · Reqs: ${step.linkedRequirementIds.join(", ")}`
+                    : ""}
+                  {step.dependencies.length > 0
+                    ? ` · Depends on: ${step.dependencies.join(", ")}`
+                    : ""}
+                </Text>
+                <Text style={{ fontSize: 7.8, color: COLORS.secondary, marginTop: 2 }}>
+                  Done when: {step.completionCriteria}
+                </Text>
+                {step.recommendedTests.length > 0 ? (
+                  <Text style={{ fontSize: 7.5, color: COLORS.muted, marginTop: 1 }}>
+                    Tests: {step.recommendedTests.join("; ")}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+
+            {executionPlan.engineeringPractices.length > 0 ? (
+              <View style={{ marginTop: 4 }}>
+                <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 2 }}>
+                  Testing &amp; Quality Checklist
+                </Text>
+                {executionPlan.engineeringPractices.map((ep, idx) => (
+                  <Text
+                    key={`${ep.practice}-${idx}`}
+                    style={{ fontSize: 7.8, color: COLORS.secondary, marginBottom: 1 }}
+                  >
+                    [ ] {ep.practice} ({ep.appliesToPhase}): {ep.rationale}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
 
