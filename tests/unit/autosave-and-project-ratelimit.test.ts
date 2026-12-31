@@ -180,6 +180,50 @@ describe("ProjectAutosaveManager isolation & durability", () => {
     manager.dispose();
   });
 
+  it("merges failed patch with newer pending edits, lets newer fields win, and keeps failed state on repeated failure", async () => {
+    const sentPatches: UpdateProjectPayload[] = [];
+    let shouldFail = true;
+    const manager = new ProjectAutosaveManager({
+      delayMs: 5000,
+      saveFn: async (_projectId, patch) => {
+        sentPatches.push(patch);
+        if (shouldFail) {
+          return { ok: false, message: "Still offline." };
+        }
+        return { ok: true };
+      },
+    });
+
+    // 1. First save fails with { summary: "Original edit" }
+    manager.schedule("proj_A", { summary: "Original edit" });
+    expect(await manager.flushProject("proj_A")).toBe(false);
+    expect(manager.getSnapshot().status).toBe("error");
+
+    // 2. Newer edit adds { activeStep: "estimate" } and another call fails again
+    manager.schedule("proj_A", { activeStep: "estimate" });
+    expect(await manager.flushAll()).toBe(false);
+    expect(sentPatches[1]).toEqual({
+      summary: "Original edit",
+      activeStep: "estimate",
+    });
+    // Error state and combined failed changes remain intact after repeated failure
+    expect(manager.getSnapshot().status).toBe("error");
+    expect(manager.getSnapshot().error).toBe("Still offline.");
+    expect(manager.getSnapshot().failedProjectId).toBe("proj_A");
+
+    // 3. Newer edit overrides the same field (summary) while preserving activeStep
+    manager.schedule("proj_A", { summary: "Updated edit" });
+    shouldFail = false;
+    expect(await manager.flushAll()).toBe(true);
+    expect(sentPatches[2]).toEqual({
+      summary: "Updated edit",
+      activeStep: "estimate",
+    });
+    expect(manager.getSnapshot().status).toBe("saved");
+    expect(manager.getSnapshot().failedProjectId).toBeNull();
+    manager.dispose();
+  });
+
   it("prevents stale async project-creation responses from activating an older project", () => {
     const guard = new SessionGenerationGuard();
     const genA = guard.next();

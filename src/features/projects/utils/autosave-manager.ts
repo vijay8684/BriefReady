@@ -81,23 +81,32 @@ export class ProjectAutosaveManager {
       await running;
     }
 
-    const patch = this.pending.get(projectId);
-    if (!patch) {
-      return !this.failedPatches.has(projectId);
+    const pendingPatch = this.pending.get(projectId);
+    const failedPatch = this.failedPatches.get(projectId);
+    if (!pendingPatch) {
+      return !failedPatch;
     }
 
-    // Claim strictly this project's snapshot before awaiting so edits made during
-    // the request accumulate cleanly in a fresh entry for the same projectId.
+    // Merge any unresolved failed patch under the newer pending patch so earlier
+    // failed fields are preserved while newer edits win on overlapping fields.
+    // Keep failedPatches intact until the combined save actually succeeds.
+    const combinedPatch: UpdateProjectPayload = {
+      ...(failedPatch ?? {}),
+      ...pendingPatch,
+    };
     this.pending.delete(projectId);
     this.emit({ status: "saving", error: null, failedProjectId: null });
 
     const promise = (async () => {
       try {
-        const res = await this.saveFn(projectId, patch);
+        const res = await this.saveFn(projectId, combinedPatch);
         if (!res.ok) {
-          // Restore failed patch behind any newer pending edits so retry never loses data.
+          // Keep combined failed patch merged with any newer edits arrived mid-flight.
           const newer = this.pending.get(projectId);
-          this.failedPatches.set(projectId, { ...patch, ...(newer ?? {}) });
+          this.failedPatches.set(projectId, {
+            ...combinedPatch,
+            ...(newer ?? {}),
+          });
           this.emit({
             status: "error",
             error: res.message,
@@ -105,6 +114,7 @@ export class ProjectAutosaveManager {
           });
           return false;
         }
+        // Only remove failed patch after the combined patch succeeds.
         this.failedPatches.delete(projectId);
         // Only mark "saved" if no newer patch for this project is still queued.
         if (!this.pending.has(projectId) && this.failedPatches.size === 0) {
@@ -118,7 +128,10 @@ export class ProjectAutosaveManager {
         return true;
       } catch {
         const newer = this.pending.get(projectId);
-        this.failedPatches.set(projectId, { ...patch, ...(newer ?? {}) });
+        this.failedPatches.set(projectId, {
+          ...combinedPatch,
+          ...(newer ?? {}),
+        });
         this.emit({
           status: "error",
           error: "Could not save changes to your project. Check your connection and retry.",
@@ -163,7 +176,6 @@ export class ProjectAutosaveManager {
     if (!targetId) return true;
     const failed = this.failedPatches.get(targetId);
     if (!failed) return this.flushProject(targetId);
-    this.failedPatches.delete(targetId);
     const newer = this.pending.get(targetId);
     this.pending.set(targetId, { ...failed, ...(newer ?? {}) });
     return this.flushProject(targetId);
