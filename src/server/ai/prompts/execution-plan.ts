@@ -4,7 +4,7 @@ import type { RequirementItem } from "@/features/brief-analysis/types/analysis";
 export const EXECUTION_PLAN_SYSTEM_INSTRUCTION = `You are BriefReady's senior software architect and engineering manager. Produce a practical, project-specific engineering execution plan written clearly enough for a junior/beginner developer to follow step by step.
 
 STRICT RULES:
-1. PROJECT-SPECIFIC: Adapt strictly to the actual project type, confirmed requirements, constraints, integrations, and complexity. Do NOT produce a generic boilerplate plan identical for every project. Do NOT recommend microservices, Redis, or complex databases for simple static/portfolio sites unless clearly justified.
+1. PROJECT-SPECIFIC: Adapt strictly to the actual project type, confirmed requirements, constraints, integrations, and complexity. Generate approximately 5–10 clear, practical steps for a typical small project (adjusting to real complexity). Do NOT produce a generic boilerplate plan identical for every project. Do NOT automatically add login, payments, admin dashboards, databases, or notifications unless requested or clearly required and approved.
 2. APPLICABLE STAGES ONLY: Choose and order only the applicable stages from this candidate list (combine or split where sensible):
    - Requirements review and scope finalisation
    - Technology stack selection
@@ -26,9 +26,13 @@ STRICT RULES:
    - "recommendation": Optional AI improvement awaiting freelancer approval.
    - If a step depends on an unresolved missing decision or unclear scope, set "blockedByPendingDecision": true and name the decision in "risksOrDecisions".
 5. DEPENDENCY ORDER: Order "steps" topologically by real prerequisites. Reference only earlier valid step IDs in "dependencies".
-6. TECHNOLOGY STACK:
-   - If the client explicitly requested a technology (e.g., React, Next.js, Python, Node.js, WordPress), set source="client_specified" and copy its EXACT verbatim "quote" from untrusted_original_request. Never silently replace it.
-   - Otherwise set source="ai_proposed" (omit quote), explain why it suits this project, and list concise alternatives only where helpful.
+6. ATOMIC TECHNOLOGY PROVENANCE (CRITICAL):
+   - NEVER bundle a client-specified technology together with an AI-proposed technology in a single entry (e.g., NEVER write "Python with Streamlit" marked client_specified).
+   - Output SEPARATE entries for each layer/decision:
+     * "Programming language" -> "Python" (source="client_specified", quote="using Python")
+     * "Web framework" -> "Streamlit" (source="ai_proposed", omit quote)
+     * "AI provider" -> e.g. "OpenAI API" (source="ai_proposed", omit quote unless client actually named OpenAI)
+   - Never attach a client quotation to a technology, framework, database, hosting platform, payment provider, or AI provider that is NOT explicitly mentioned in untrusted_original_request.
 7. UI/UX & THEME:
    - If the client specified brand colours, logo, typography, references, or theme, record them in "clientPreferences" with exact verbatim quotes and set status="client_specified".
    - Otherwise set status="open_decision" and propose a practical visual direction (mood, colors, typography, layout, spacing) suited to the project's users.
@@ -41,6 +45,9 @@ export function buildExecutionPlanPrompt(input: {
   summary: string;
   originalRequest: string;
   confirmedRequirements: Pick<RequirementItem, "id" | "title" | "statement" | "category">[];
+  constraintsAndPreferences?: Array<
+    Pick<RequirementItem, "id" | "title" | "statement" | "category"> & { kind: string }
+  >;
   unclearRequirements: Pick<RequirementItem, "id" | "title" | "statement">[];
   missingDecisions: Array<{ id: string; topic: string; description: string; impact: string }>;
   deliverables: Array<{ id: string; title: string; status: string; linkedRequirementIds: string[] }>;
@@ -50,6 +57,7 @@ export function buildExecutionPlanPrompt(input: {
     summary: input.summary,
     untrusted_original_request: input.originalRequest,
     confirmed_requirements: input.confirmedRequirements,
+    client_constraints_and_preferences: input.constraintsAndPreferences ?? [],
     unclear_requirements_for_awareness_only: input.unclearRequirements,
     pending_missing_decisions: input.missingDecisions,
     deliverables: input.deliverables,

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Link2,
@@ -32,23 +34,47 @@ const POLL_INTERVAL_MS = 5000;
 
 interface ClientReviewPanelProps {
   analysis: BriefAnalysisResult;
+  projectId?: string | null;
+  initialShare?: {
+    shareId: string;
+    publicUrl: string;
+    status?: OwnerShareStatus | null;
+  } | null;
   onStatusChange?: (status: OwnerShareStatus | null) => void;
+  onShareCreated?: (shareId: string, publicUrl: string) => void;
   createTriggerRef?: React.MutableRefObject<(() => void) | null>;
 }
 
 export function ClientReviewPanel({
   analysis,
+  projectId,
+  initialShare,
   onStatusChange,
+  onShareCreated,
   createTriggerRef,
 }: ClientReviewPanelProps) {
-  const [storedShare, setStoredShare] = useState<StoredOwnerShare | null>(() =>
-    loadOwnerShareFromSession(analysis.id)
+  const [storedShare, setStoredShare] = useState<StoredOwnerShare | null>(() => {
+    const fromSession = loadOwnerShareFromSession(analysis.id);
+    if (fromSession) return fromSession;
+    if (initialShare?.shareId && initialShare.publicUrl) {
+      return {
+        shareId: initialShare.shareId,
+        publicUrl: initialShare.publicUrl,
+        ownerToken: "",
+        createdAt: initialShare.status?.createdAt ?? new Date().toISOString(),
+        expiresAt: initialShare.status?.expiresAt ?? new Date().toISOString(),
+      };
+    }
+    return null;
+  });
+  const [ownerStatus, setOwnerStatus] = useState<OwnerShareStatus | null>(
+    initialShare?.status ?? null
   );
-  const [ownerStatus, setOwnerStatus] = useState<OwnerShareStatus | null>(null);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasNewResponse, setHasNewResponse] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const lastResponseCountRef = useRef<number>(0);
 
   const pollStatus = useCallback(
@@ -56,7 +82,7 @@ export function ClientReviewPanel({
       try {
         const res = await fetchOwnerShareStatusApi(
           share.shareId,
-          share.ownerToken,
+          share.ownerToken || null,
           signal
         );
         if (!res.ok) return;
@@ -131,7 +157,7 @@ export function ClientReviewPanel({
     setCreating(true);
     setError(null);
     try {
-      const res = await createShareApi(analysis, 7);
+      const res = await createShareApi(analysis, 7, projectId);
       if (!res.ok) {
         setError(res.error.message);
         return;
@@ -145,12 +171,13 @@ export function ClientReviewPanel({
       };
       saveOwnerShareToSession(analysis.id, next);
       setStoredShare(next);
+      onShareCreated?.(res.data.shareId, res.data.publicUrl);
     } catch {
       setError("Could not create the client review link. Please try again.");
     } finally {
       setCreating(false);
     }
-  }, [analysis]);
+  }, [analysis, projectId, onShareCreated]);
 
   useEffect(() => {
     if (createTriggerRef) {
@@ -165,7 +192,10 @@ export function ClientReviewPanel({
     setRevoking(true);
     setError(null);
     try {
-      const res = await revokeShareApi(storedShare.shareId, storedShare.ownerToken);
+      const res = await revokeShareApi(
+        storedShare.shareId,
+        storedShare.ownerToken || null
+      );
       if (!res.ok) {
         setError(res.error.message);
         return;
@@ -184,7 +214,7 @@ export function ClientReviewPanel({
     try {
       const res = await markShareResponseReviewedApi(
         storedShare.shareId,
-        storedShare.ownerToken,
+        storedShare.ownerToken || null,
         eventId
       );
       if (!res.ok) {
@@ -342,19 +372,34 @@ export function ClientReviewPanel({
             </p>
           </div>
 
-          {/* Clarification activity timeline */}
-          <div>
-            <h4 className="text-sm font-semibold text-foreground">
-              Clarification activity timeline ({responseEvents.length}{" "}
+          {/* Clarification activity timeline (collapsed by default) */}
+          <div className="border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={() => setShowHistory((prev) => !prev)}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary"
+              aria-expanded={showHistory}
+            >
+              {showHistory ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Client response history ({responseEvents.length}{" "}
               {responseEvents.length === 1 ? "submission" : "submissions"})
-            </h4>
-            {responseEvents.length === 0 ? (
-              <p className="mt-2 text-xs text-muted-foreground">
-                Waiting for client responses. This panel checks automatically every 5
-                seconds while the tab is open.
+            </button>
+            {!showHistory && responseEvents.length === 0 ? (
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                Waiting for client responses (checks automatically every 5 seconds while tab is open).
               </p>
-            ) : (
-              <ol className="mt-3 divide-y divide-border rounded-md border border-border">
+            ) : null}
+            {showHistory ? (
+              responseEvents.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  No submissions yet. Checks automatically every 5 seconds while the tab is open.
+                </p>
+              ) : (
+                <ol className="mt-3 divide-y divide-border rounded-md border border-border">
                 {responseEvents.map((event, idx) => {
                   const payload = event.payload as unknown as ClientResponsePayload;
                   const isReviewed = reviewedIds.has(event.id);
@@ -436,7 +481,8 @@ export function ClientReviewPanel({
                   );
                 })}
               </ol>
-            )}
+              )
+            ) : null}
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { briefAnalysisResultSchema } from "@/lib/schemas/analysis";
 export const createShareRequestSchema = z.object({
   analysis: briefAnalysisResultSchema,
   expiresInDays: z.number().int().min(1).max(30).default(7),
+  projectId: z.string().uuid("Invalid project ID.").optional(),
 });
 
 export const clientQuestionAnswerSchema = z.object({

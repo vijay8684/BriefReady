@@ -52,24 +52,29 @@ export function clearOwnerShareFromSession(briefId: string): void {
 
 export async function createShareApi(
   analysis: BriefAnalysisResult,
-  expiresInDays = 7
+  expiresInDays = 7,
+  projectId?: string | null
 ): Promise<ApiResponse<CreatedShareResponse>> {
+  const body: Record<string, unknown> = { analysis, expiresInDays };
+  if (projectId) body.projectId = projectId;
   const res = await fetch("/api/shares", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ analysis, expiresInDays }),
+    body: JSON.stringify(body),
   });
   return (await res.json()) as ApiResponse<CreatedShareResponse>;
 }
 
 export async function fetchOwnerShareStatusApi(
   shareId: string,
-  ownerToken: string,
+  ownerToken: string | null,
   signal?: AbortSignal
 ): Promise<ApiResponse<OwnerShareStatus>> {
+  const headers: Record<string, string> = {};
+  if (ownerToken) headers["x-briefready-owner-token"] = ownerToken;
   const res = await fetch(`/api/shares/${encodeURIComponent(shareId)}`, {
     method: "GET",
-    headers: { "x-briefready-owner-token": ownerToken },
+    headers,
     cache: "no-store",
     signal,
   });
@@ -78,15 +83,14 @@ export async function fetchOwnerShareStatusApi(
 
 export async function markShareResponseReviewedApi(
   shareId: string,
-  ownerToken: string,
+  ownerToken: string | null,
   eventId: string
 ): Promise<ApiResponse<{ reviewedAt: string }>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (ownerToken) headers["x-briefready-owner-token"] = ownerToken;
   const res = await fetch(`/api/shares/${encodeURIComponent(shareId)}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-briefready-owner-token": ownerToken,
-    },
+    headers,
     body: JSON.stringify({ action: "mark_reviewed", eventId }),
   });
   return (await res.json()) as ApiResponse<{ reviewedAt: string }>;
@@ -94,11 +98,13 @@ export async function markShareResponseReviewedApi(
 
 export async function revokeShareApi(
   shareId: string,
-  ownerToken: string
+  ownerToken: string | null
 ): Promise<ApiResponse<{ revokedAt: string }>> {
+  const headers: Record<string, string> = {};
+  if (ownerToken) headers["x-briefready-owner-token"] = ownerToken;
   const res = await fetch(`/api/shares/${encodeURIComponent(shareId)}`, {
     method: "DELETE",
-    headers: { "x-briefready-owner-token": ownerToken },
+    headers,
   });
   return (await res.json()) as ApiResponse<{ revokedAt: string }>;
 }

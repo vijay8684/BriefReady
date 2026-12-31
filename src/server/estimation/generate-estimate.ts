@@ -22,6 +22,7 @@ import {
   validateTaskHours,
 } from "@/lib/utils/pert";
 import { createId } from "@/lib/utils/id";
+import { inferRequirementKind, isBuildScopeKind } from "@/lib/utils/requirement-kind";
 
 export class InsufficientScopeError extends Error {
   constructor(message: string) {
@@ -31,20 +32,31 @@ export class InsufficientScopeError extends Error {
 }
 
 /**
- * Strictly filters only evidence-verified Confirmed requirements.
- * Never trusts unclear, stale/edited, unverified, or semantically unsupported items.
+ * Strictly filters only evidence-verified Confirmed BUILD requirements
+ * (features and deliverables). Excludes unclear, stale/edited, unverified,
+ * unsupported items AND excludes non-build constraints, timelines, budgets,
+ * technology preferences, and design preferences so a "24-hour deadline" can
+ * never be estimated as a software feature.
  */
 export function filterVerifiedConfirmedRequirements(
   items: RequirementItem[]
 ): RequirementItem[] {
-  return items.filter(
-    (req) =>
-      req.classification === "confirmed" &&
-      !req.evidenceStale &&
-      req.evidence.sourceSpan.verified &&
-      req.evidence.semanticSupport.status === "supported"
-  );
+  return items.filter((req) => {
+    if (
+      req.classification !== "confirmed" ||
+      req.evidenceStale ||
+      !req.evidence.sourceSpan.verified ||
+      req.evidence.semanticSupport.status !== "supported"
+    ) {
+      return false;
+    }
+    const kind = inferRequirementKind(req);
+    return isBuildScopeKind(kind);
+  });
 }
+
+const NON_IMPLEMENTATION_TASK_PATTERN =
+  /\b(timeline\s+(?:and|&)\s+scope\s+alignment|deadline\s+alignment|schedule\s+alignment)\b/i;
 
 /**
  * Validates raw Gemini WBS tasks against real verified requirement IDs and
@@ -77,8 +89,12 @@ export function normalizeAndValidateEstimateTasks(
       )
     );
 
-    // Reject unlinked or fabricated-ID tasks
+    // Reject unlinked, fabricated-ID, or constraint-alignment tasks
     if (validLinks.length === 0) {
+      rejectedCount++;
+      continue;
+    }
+    if (NON_IMPLEMENTATION_TASK_PATTERN.test(raw.name)) {
       rejectedCount++;
       continue;
     }
@@ -142,7 +158,7 @@ export async function generatePreliminaryEstimate(
 
   if (verifiedConfirmed.length === 0) {
     throw new InsufficientScopeError(
-      "At least one evidence-verified Confirmed requirement is required before generating a preliminary estimate. Resolve unclear requirements or missing decisions first."
+      "Estimate incomplete: at least one evidence-verified Confirmed feature or deliverable is required (deadlines, budgets, and language preferences are constraints, not build tasks)."
     );
   }
 

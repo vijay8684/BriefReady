@@ -103,6 +103,34 @@ describe("PERT & cost calculations", () => {
     expect(summary.externalExpensesTotal).toBe(1200);
   });
 
+  it("calculates exact full-precision PERT pricing for O=2, M=4, P=8, rate=₹500, contingency=15%", () => {
+    const summary = calculateEstimateSummary({
+      tasks: [
+        {
+          id: "t_fixture",
+          name: "Fixture Task",
+          description: "Exact precision fixture.",
+          linkedRequirementIds: ["req_1"],
+          optimisticHours: 2,
+          mostLikelyHours: 4,
+          pessimisticHours: 8,
+          assumptions: [],
+          dependencies: [],
+        },
+      ],
+      hourlyRate: 500,
+      contingencyPercent: 15,
+      externalExpenses: [{ id: "exp_1", name: "Hosting", amount: 1000 }],
+    });
+
+    expect(summary.totalExpectedHours).toBe(4.33);
+    expect(summary.expectedLabourCost).toBeCloseTo(2166.67, 2);
+    expect(summary.contingencyAmount).toBeCloseTo(325, 2);
+    expect(summary.suggestedPlanningBudget).toBeCloseTo(2491.67, 2);
+    expect(summary.externalExpensesTotal).toBe(1000);
+    expect(summary.totalEstimatedCostWithExpenses).toBeCloseTo(3491.67, 2);
+  });
+
   it("returns null labour costs when hourly rate has not been entered", () => {
     const summary = calculateEstimateSummary({
       tasks: [

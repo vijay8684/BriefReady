@@ -49,4 +49,6 @@ export interface PertSummary {
   contingencyAmount: number | null;
   suggestedPlanningBudget: number | null;
   externalExpensesTotal: number;
+  /** Suggested planning budget + external expenses (null when hourly rate is missing). */
+  totalEstimatedCostWithExpenses: number | null;
 }

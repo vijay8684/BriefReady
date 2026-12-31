@@ -12,6 +12,11 @@ import type {
   ScopeApprovalRecord,
 } from "@/features/execution-plan/types/plan";
 import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
+import {
+  REQUIREMENT_KIND_LABEL,
+  inferRequirementKind,
+  isBuildScopeKind,
+} from "@/lib/utils/requirement-kind";
 
 const COLORS = {
   ink: "#0F172A",
@@ -244,7 +249,9 @@ function RequirementList({
         <View key={item.id} style={styles.itemCard} wrap={false}>
           <View style={styles.itemHeaderRow}>
             <Text style={styles.itemTitle}>{item.title}</Text>
-            <Text style={styles.itemCategory}>{item.category}</Text>
+            <Text style={styles.itemCategory}>
+              {REQUIREMENT_KIND_LABEL[inferRequirementKind(item)]} · {item.category}
+            </Text>
           </View>
           <Text style={styles.itemBody}>{item.statement}</Text>
           {item.evidenceStale ? (
@@ -330,16 +337,23 @@ export function BriefPdfDocument({
       })
     : null;
 
+  const confirmedBuild = analysis.confirmedRequirements.filter((r) =>
+    isBuildScopeKind(inferRequirementKind(r))
+  );
+  const confirmedConstraints = analysis.confirmedRequirements.filter(
+    (r) => !isBuildScopeKind(inferRequirementKind(r))
+  );
+
   return (
     <Document
-      title={`${analysis.projectTitle} — BriefReady`}
+      title={`${analysis.projectTitle} — Project Build Guide & Brief`}
       author="BriefReady"
-      subject="Project Brief, Clarifications & Preliminary Estimate"
+      subject="Project Build Guide, Clarifications & Preliminary Estimate"
     >
       <Page size="A4" style={styles.page}>
         <View style={styles.header}>
           <View style={styles.brandRow}>
-            <Text style={styles.brand}>BriefReady Project Brief</Text>
+            <Text style={styles.brand}>Your Project Build Guide &amp; Final Brief</Text>
             <Text style={styles.metaText}>Generated {generatedLabel}</Text>
           </View>
           <Text style={styles.title}>{analysis.projectTitle}</Text>
@@ -381,7 +395,7 @@ export function BriefPdfDocument({
         <View style={styles.section}>
           <View style={styles.sectionHeadingRow}>
             <Text style={styles.sectionHeading}>
-              1. Confirmed Requirements ({analysis.confirmedRequirements.length})
+              1. Confirmed — Build Scope ({confirmedBuild.length})
             </Text>
             <Text
               style={{
@@ -390,13 +404,24 @@ export function BriefPdfDocument({
                 color: COLORS.confirmed,
               }}
             >
-              Original Verified Scope
+              Evidence Verified
             </Text>
           </View>
           <RequirementList
-            items={analysis.confirmedRequirements}
+            items={confirmedBuild}
             accentColor={COLORS.confirmed}
           />
+          {confirmedConstraints.length > 0 ? (
+            <View style={{ marginTop: 10 }}>
+              <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 4, color: COLORS.ink }}>
+                Project Constraints &amp; Preferences ({confirmedConstraints.length})
+              </Text>
+              <RequirementList
+                items={confirmedConstraints}
+                accentColor={COLORS.accent}
+              />
+            </View>
+          ) : null}
         </View>
 
         {/* Unclear */}
@@ -622,19 +647,29 @@ export function BriefPdfDocument({
                 Human Reviewed
               </Text>
             </View>
-            {Object.values(scopeApprovals).map((entry) => (
-              <Text
-                key={entry.requirementId}
-                style={{ fontSize: 8.5, marginBottom: 2, color: COLORS.secondary }}
-              >
-                - {entry.requirementId}: {entry.decision.toUpperCase()} (updated{" "}
-                {new Date(entry.updatedAt).toLocaleString("en-US", {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                })}
-                )
-              </Text>
-            ))}
+            {Object.values(scopeApprovals).map((entry) => {
+              const label =
+                entry.decision === "included"
+                  ? "Approved for project scope"
+                  : entry.decision === "excluded"
+                    ? "Excluded"
+                    : entry.decision === "conditional"
+                      ? "Needs clarification"
+                      : "Awaiting decision";
+              return (
+                <Text
+                  key={entry.requirementId}
+                  style={{ fontSize: 8.5, marginBottom: 2, color: COLORS.secondary }}
+                >
+                  - {entry.requirementId}: {label} (updated{" "}
+                  {new Date(entry.updatedAt).toLocaleString("en-US", {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                  )
+                </Text>
+              );
+            })}
           </View>
         ) : null}
 
@@ -665,19 +700,31 @@ export function BriefPdfDocument({
             </Text>
 
             <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 3 }}>
-              Technology Stack Recommendations
+              Technology Stack &amp; Provenance
             </Text>
-            {executionPlan.techStack.map((tech) => (
-              <View key={tech.id} style={{ marginBottom: 3 }}>
-                <Text style={{ fontSize: 8.2, color: COLORS.ink }}>
-                  - {tech.layer}: {tech.recommended} [{tech.approvalStatus}]
-                </Text>
-                <Text style={{ fontSize: 7.5, color: COLORS.muted, paddingLeft: 8 }}>
-                  {tech.rationale}
-                  {tech.quote ? ` (Source quote: "${tech.quote}")` : ""}
-                </Text>
-              </View>
-            ))}
+            {executionPlan.techStack.map((tech) => {
+              const statusLabel =
+                tech.approvalStatus === "client_specified"
+                  ? "Client specified"
+                  : tech.approvalStatus === "approved"
+                    ? "AI proposed — approved"
+                    : tech.approvalStatus === "rejected"
+                      ? "AI proposed — rejected"
+                      : "AI proposed — approval required";
+              return (
+                <View key={tech.id} style={{ marginBottom: 3 }}>
+                  <Text style={{ fontSize: 8.2, color: COLORS.ink }}>
+                    - {tech.layer}: {tech.recommended} [{statusLabel}]
+                  </Text>
+                  <Text style={{ fontSize: 7.5, color: COLORS.muted, paddingLeft: 8 }}>
+                    {tech.rationale}
+                    {tech.quote && tech.approvalStatus === "client_specified"
+                      ? ` (Source quote: "${tech.quote}")`
+                      : " (No direct client quotation)"}
+                  </Text>
+                </View>
+              );
+            })}
 
             <Text
               style={{
@@ -687,7 +734,15 @@ export function BriefPdfDocument({
                 marginBottom: 3,
               }}
             >
-              UI/UX &amp; Theme Direction [{executionPlan.designDirection.approvalStatus}]
+              UI/UX &amp; Theme Direction [
+              {executionPlan.designDirection.approvalStatus === "client_specified"
+                ? "Client specified"
+                : executionPlan.designDirection.approvalStatus === "approved"
+                  ? "Approved"
+                  : executionPlan.designDirection.approvalStatus === "rejected"
+                    ? "Needs revision"
+                    : "AI proposed — approval required"}
+              ]
             </Text>
             <Text style={{ fontSize: 8, color: COLORS.secondary, marginBottom: 6 }}>
               Mood: {executionPlan.designDirection.proposedDirection.mood} · Colours:{" "}
@@ -697,43 +752,56 @@ export function BriefPdfDocument({
             </Text>
 
             <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 4 }}>
-              Development Sequence
+              E. Numbered Development Guide
             </Text>
-            {executionPlan.steps.map((step) => (
-              <View key={step.id} style={styles.itemCard} wrap={false}>
-                <View style={styles.itemHeaderRow}>
-                  <Text style={styles.itemTitle}>
-                    {step.stepNumber}. {step.title} ({step.phase})
+            {executionPlan.steps.map((step, idx) => {
+              const orderLabel =
+                idx === 0
+                  ? "Start here"
+                  : idx === executionPlan.steps.length - 1
+                    ? "Final step"
+                    : idx === 1
+                      ? "After this"
+                      : "Then continue";
+              return (
+                <View key={step.id} style={styles.itemCard} wrap={false}>
+                  <View style={styles.itemHeaderRow}>
+                    <Text style={styles.itemTitle}>
+                      Step {step.stepNumber}: {step.title} ({step.phase})
+                    </Text>
+                    <Text style={styles.itemCategory}>
+                      {orderLabel} · {step.origin}
+                    </Text>
+                  </View>
+                  <Text style={styles.itemBody}>Build: {step.whatToDo}</Text>
+                  <Text style={{ fontSize: 7.8, color: COLORS.secondary, marginBottom: 2 }}>
+                    Why: {step.whyNecessary}
                   </Text>
-                  <Text style={styles.itemCategory}>
-                    {step.status.toUpperCase()} · {step.origin}
+                  <Text style={{ fontSize: 7.8, color: COLORS.muted }}>
+                    Tools: {step.toolsAndTech.join(", ") || "TBD"} · Prerequisites:{" "}
+                    {step.dependencies.length > 0
+                      ? step.dependencies.join(", ")
+                      : "None"}
+                    {step.linkedRequirementIds.length > 0
+                      ? ` · Reqs: ${step.linkedRequirementIds.join(", ")}`
+                      : ""}
                   </Text>
+                  <Text style={{ fontSize: 7.8, color: COLORS.secondary, marginTop: 2 }}>
+                    Output: {step.expectedOutput} · Done when: {step.completionCriteria}
+                  </Text>
+                  {step.recommendedTests.length > 0 ? (
+                    <Text style={{ fontSize: 7.5, color: COLORS.muted, marginTop: 1 }}>
+                      Tests: {step.recommendedTests.join("; ")}
+                    </Text>
+                  ) : null}
                 </View>
-                <Text style={styles.itemBody}>{step.whatToDo}</Text>
-                <Text style={{ fontSize: 7.8, color: COLORS.muted }}>
-                  ID: {step.id}
-                  {step.linkedRequirementIds.length > 0
-                    ? ` · Reqs: ${step.linkedRequirementIds.join(", ")}`
-                    : ""}
-                  {step.dependencies.length > 0
-                    ? ` · Depends on: ${step.dependencies.join(", ")}`
-                    : ""}
-                </Text>
-                <Text style={{ fontSize: 7.8, color: COLORS.secondary, marginTop: 2 }}>
-                  Done when: {step.completionCriteria}
-                </Text>
-                {step.recommendedTests.length > 0 ? (
-                  <Text style={{ fontSize: 7.5, color: COLORS.muted, marginTop: 1 }}>
-                    Tests: {step.recommendedTests.join("; ")}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
+              );
+            })}
 
             {executionPlan.engineeringPractices.length > 0 ? (
-              <View style={{ marginTop: 4 }}>
+              <View style={{ marginTop: 6 }}>
                 <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 2 }}>
-                  Testing &amp; Quality Checklist
+                  F. Software Engineering Practices Checklist
                 </Text>
                 {executionPlan.engineeringPractices.map((ep, idx) => (
                   <Text
@@ -745,6 +813,28 @@ export function BriefPdfDocument({
                 ))}
               </View>
             ) : null}
+
+            <View style={{ marginTop: 6 }}>
+              <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 2 }}>
+                G. Testing Plan
+              </Text>
+              <Text style={{ fontSize: 7.8, color: COLORS.secondary }}>
+                Verify all unit, integration, security, and acceptance checks listed in
+                each development step above before handing over to the client.
+              </Text>
+            </View>
+
+            <View style={{ marginTop: 6 }}>
+              <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 2 }}>
+                H. Final Deployment &amp; Handover
+              </Text>
+              <Text style={{ fontSize: 7.8, color: COLORS.secondary }}>
+                [ ] Production build passes cleanly with zero type/lint errors.{"\n"}
+                [ ] Environment variables and API keys configured securely on the host.{"\n"}
+                [ ] Core user flows verified live on the deployed URL or target runtime.{"\n"}
+                [ ] Documentation and setup instructions handed over to the client.
+              </Text>
+            </View>
           </View>
         ) : null}
 
@@ -766,9 +856,11 @@ export function BriefPdfDocument({
               </Text>
             </View>
             <Text style={{ fontSize: 7.5, color: COLORS.muted, marginBottom: 6 }}>
-              AI-suggested preliminary estimate — review before sharing. Covers
-              verified Confirmed scope only (Unclear and Missing items excluded).
-              Person-hours do not equal calendar duration. Not a guaranteed quotation.
+              AI-suggested preliminary estimate — review and edit before sharing. Covers
+              verified Confirmed features and deliverables only (Unclear items, Missing
+              decisions, unapproved AI proposals, and non-build constraints such as
+              deadlines are excluded). Person-hours do not equal calendar duration. Not
+              a guaranteed quotation.
             </Text>
             {estimate.isStale ? (
               <Text style={{ ...styles.noteText, marginBottom: 6 }}>
@@ -833,17 +925,25 @@ export function BriefPdfDocument({
                 </>
               ) : (
                 <Text style={{ fontSize: 8, color: COLORS.muted, marginTop: 2 }}>
-                  Hourly rate not yet entered.
+                  Hourly rate not yet entered — monetary pricing has not been calculated.
                 </Text>
               )}
               {estimate.externalExpenses.length > 0 ? (
-                <Text style={{ fontSize: 8, color: COLORS.secondary, marginTop: 3 }}>
-                  External Expenses (separate):{" "}
-                  {estimate.externalExpenses
-                    .map((e) => `${e.name} (${formatMoney(e.amount, estimate.currency)})`)
-                    .join(", ")}{" "}
-                  · Total: {formatMoney(estSummary.externalExpensesTotal, estimate.currency)}
-                </Text>
+                <>
+                  <Text style={{ fontSize: 8, color: COLORS.secondary, marginTop: 3 }}>
+                    External Expenses (separate):{" "}
+                    {estimate.externalExpenses
+                      .map((e) => `${e.name} (${formatMoney(e.amount, estimate.currency)})`)
+                      .join(", ")}{" "}
+                    · Total: {formatMoney(estSummary.externalExpensesTotal, estimate.currency)}
+                  </Text>
+                  {estSummary.totalEstimatedCostWithExpenses !== null ? (
+                    <Text style={{ fontSize: 8.5, fontFamily: "Helvetica-Bold", marginTop: 2 }}>
+                      Total Estimated Project Cost (incl. external expenses):{" "}
+                      {formatMoney(estSummary.totalEstimatedCostWithExpenses, estimate.currency)}
+                    </Text>
+                  ) : null}
+                </>
               ) : null}
             </View>
           </View>

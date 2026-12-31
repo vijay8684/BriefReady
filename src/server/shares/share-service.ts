@@ -44,6 +44,8 @@ interface ShareRow {
   created_at: string;
   expires_at: string;
   revoked_at: string | null;
+  workspace_id?: string | null;
+  project_id?: string | null;
 }
 
 interface ShareEventRow {
@@ -125,6 +127,8 @@ export async function createShareSession(input: {
   analysis: BriefAnalysisResult;
   expiresInDays?: number;
   baseOrigin: string;
+  workspaceId?: string | null;
+  projectId?: string | null;
   client?: SupabaseClient;
 }): Promise<CreatedShareResponse> {
   const db = input.client ?? getSupabaseAdminClient();
@@ -150,16 +154,24 @@ export async function createShareSession(input: {
     clientQuestions: input.analysis.clientQuestions,
   });
 
+  const insertPayload: Record<string, unknown> = {
+    public_token_hash: publicTokenHash,
+    owner_token_hash: ownerTokenHash,
+    project_title: snapshot.projectTitle,
+    brief_snapshot: snapshot,
+    created_at: createdAt.toISOString(),
+    expires_at: expiresAt.toISOString(),
+  };
+  if (input.workspaceId) {
+    insertPayload.workspace_id = input.workspaceId;
+  }
+  if (input.projectId) {
+    insertPayload.project_id = input.projectId;
+  }
+
   const { data: shareRow, error: insertError } = await db
     .from("brief_shares")
-    .insert({
-      public_token_hash: publicTokenHash,
-      owner_token_hash: ownerTokenHash,
-      project_title: snapshot.projectTitle,
-      brief_snapshot: snapshot,
-      created_at: createdAt.toISOString(),
-      expires_at: expiresAt.toISOString(),
-    })
+    .insert(insertPayload)
     .select("id, created_at, expires_at")
     .single();
 
@@ -346,9 +358,10 @@ export async function submitClientResponse(input: {
 async function authorizeOwnerShare(
   shareId: string,
   ownerToken: string | null,
-  db: SupabaseClient
+  db: SupabaseClient,
+  workspaceId?: string | null
 ): Promise<ShareRow> {
-  if (!ownerToken) {
+  if (!ownerToken && !workspaceId) {
     throw new ShareServiceError(
       "UNAUTHORIZED",
       401,
@@ -356,11 +369,13 @@ async function authorizeOwnerShare(
     );
   }
 
+  const selectCols = workspaceId
+    ? "id, public_token_hash, owner_token_hash, project_title, brief_snapshot, created_at, expires_at, revoked_at, workspace_id, project_id"
+    : "id, public_token_hash, owner_token_hash, project_title, brief_snapshot, created_at, expires_at, revoked_at";
+
   const { data: row, error } = await db
     .from("brief_shares")
-    .select(
-      "id, public_token_hash, owner_token_hash, project_title, brief_snapshot, created_at, expires_at, revoked_at"
-    )
+    .select(selectCols)
     .eq("id", shareId)
     .maybeSingle<ShareRow>();
 
@@ -376,8 +391,15 @@ async function authorizeOwnerShare(
     throw new ShareServiceError("NOT_FOUND", 404, "Review link not found.");
   }
 
-  const providedHash = hashToken(ownerToken);
-  if (!safeCompareHashes(providedHash, row.owner_token_hash)) {
+  const matchesToken =
+    Boolean(ownerToken) &&
+    safeCompareHashes(hashToken(ownerToken!), row.owner_token_hash);
+  const matchesWorkspace =
+    Boolean(workspaceId) &&
+    Boolean(row.workspace_id) &&
+    row.workspace_id === workspaceId;
+
+  if (!matchesToken && !matchesWorkspace) {
     throw new ShareServiceError(
       "UNAUTHORIZED",
       401,
@@ -391,10 +413,16 @@ async function authorizeOwnerShare(
 export async function getOwnerShareStatus(input: {
   shareId: string;
   ownerToken: string | null;
+  workspaceId?: string | null;
   client?: SupabaseClient;
 }): Promise<OwnerShareStatus> {
   const db = input.client ?? getSupabaseAdminClient();
-  const row = await authorizeOwnerShare(input.shareId, input.ownerToken, db);
+  const row = await authorizeOwnerShare(
+    input.shareId,
+    input.ownerToken,
+    db,
+    input.workspaceId
+  );
 
   const { data: eventsData, error } = await db
     .from("brief_share_events")
@@ -449,10 +477,16 @@ export async function markResponseReviewed(input: {
   shareId: string;
   ownerToken: string | null;
   eventId: string;
+  workspaceId?: string | null;
   client?: SupabaseClient;
 }): Promise<{ reviewedAt: string }> {
   const db = input.client ?? getSupabaseAdminClient();
-  const row = await authorizeOwnerShare(input.shareId, input.ownerToken, db);
+  const row = await authorizeOwnerShare(
+    input.shareId,
+    input.ownerToken,
+    db,
+    input.workspaceId
+  );
 
   // Confirm the event actually belongs to this share (prevents cross-share reference)
   const { data: targetEvent, error: lookupError } = await db
@@ -494,10 +528,16 @@ export async function markResponseReviewed(input: {
 export async function revokeShareSession(input: {
   shareId: string;
   ownerToken: string | null;
+  workspaceId?: string | null;
   client?: SupabaseClient;
 }): Promise<{ revokedAt: string }> {
   const db = input.client ?? getSupabaseAdminClient();
-  const row = await authorizeOwnerShare(input.shareId, input.ownerToken, db);
+  const row = await authorizeOwnerShare(
+    input.shareId,
+    input.ownerToken,
+    db,
+    input.workspaceId
+  );
 
   if (row.revoked_at) {
     return { revokedAt: row.revoked_at };

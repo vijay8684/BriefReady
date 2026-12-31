@@ -16,6 +16,7 @@ export type {
   QuoteMatchType,
   RequirementClassification,
   RequirementItem,
+  RequirementKind,
   SemanticCheckMode,
   SemanticSupportCheck,
   SemanticSupportStatus,
@@ -59,6 +60,7 @@ export interface ApiErrorBody {
     | "RATE_LIMITED"
     | "RATE_LIMIT_UNAVAILABLE"
     | "DATABASE_NOT_CONFIGURED"
+    | "MIGRATION_REQUIRED"
     | "DATABASE_ERROR"
     | "UNAUTHORIZED"
     | "NOT_FOUND"

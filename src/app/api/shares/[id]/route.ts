@@ -6,6 +6,7 @@ import {
 } from "@/lib/schemas/share";
 import { DatabaseConfigError } from "@/server/db/supabase-admin";
 import { extractOwnerToken } from "@/server/security/tokens";
+import { resolveWorkspaceId } from "@/server/security/workspace";
 import {
   RequestBodyError,
   readJsonBodyWithByteLimit,
@@ -74,9 +75,18 @@ export async function GET(
 
   try {
     const ownerToken = extractOwnerToken(request);
+    let workspaceId: string | null = null;
+    if (!ownerToken) {
+      try {
+        workspaceId = await resolveWorkspaceId(request);
+      } catch {
+        workspaceId = null;
+      }
+    }
     const status = await getOwnerShareStatus({
       shareId: parsedId.data,
       ownerToken,
+      workspaceId,
     });
     return NextResponse.json(
       {
@@ -150,10 +160,19 @@ export async function POST(
 
   try {
     const ownerToken = extractOwnerToken(request);
+    let workspaceId: string | null = null;
+    if (!ownerToken) {
+      try {
+        workspaceId = await resolveWorkspaceId(request);
+      } catch {
+        workspaceId = null;
+      }
+    }
     const result = await markResponseReviewed({
       shareId: parsedId.data,
       ownerToken,
       eventId: parsedBody.data.eventId,
+      workspaceId,
     });
     return NextResponse.json(
       { ok: true, requestId, data: result } satisfies ApiResponse<{ reviewedAt: string }>,
@@ -184,9 +203,18 @@ export async function DELETE(
 
   try {
     const ownerToken = extractOwnerToken(request);
+    let workspaceId: string | null = null;
+    if (!ownerToken) {
+      try {
+        workspaceId = await resolveWorkspaceId(request);
+      } catch {
+        workspaceId = null;
+      }
+    }
     const result = await revokeShareSession({
       shareId: parsedId.data,
       ownerToken,
+      workspaceId,
     });
     return NextResponse.json(
       { ok: true, requestId, data: result } satisfies ApiResponse<{ revokedAt: string }>,

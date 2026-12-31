@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -53,10 +52,26 @@ import {
   buildEstimateFromExecutionPlan,
   checkEstimateStaleness,
 } from "@/lib/utils/pert";
+import type { UpdateProjectPayload } from "@/features/projects/types/project";
+import { inferRequirementKind, isBuildScopeKind } from "@/lib/utils/requirement-kind";
+
+interface InitialProjectState {
+  scopeApprovals?: Record<string, ScopeApprovalRecord>;
+  executionPlan?: ProjectExecutionPlan | null;
+  estimate?: ProjectEstimate | null;
+  activeStep?: WorkflowStepId;
+  hasExported?: boolean;
+  shareId?: string | null;
+  sharePublicUrl?: string | null;
+  shareStatus?: OwnerShareStatus | null;
+}
 
 interface AnalysisResultsProps {
   analysis: BriefAnalysisResult;
   onChange: (updated: BriefAnalysisResult) => void;
+  projectId?: string | null;
+  initialProjectState?: InitialProjectState;
+  onProjectStateChange?: (patch: UpdateProjectPayload) => void;
 }
 
 const STEP_ORDER: WorkflowStepId[] = [
@@ -68,22 +83,44 @@ const STEP_ORDER: WorkflowStepId[] = [
   "export",
 ];
 
-export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
-  const [activeStep, setActiveStep] = useState<WorkflowStepId>("understand");
+export function AnalysisResults({
+  analysis,
+  onChange,
+  projectId,
+  initialProjectState,
+  onProjectStateChange,
+}: AnalysisResultsProps) {
+  const [activeStep, setActiveStep] = useState<WorkflowStepId>(
+    initialProjectState?.activeStep ?? "understand"
+  );
   const [exportingPdf, setExportingPdf] = useState(false);
-  const [hasExported, setHasExported] = useState(false);
+  const [hasExported, setHasExported] = useState(
+    Boolean(initialProjectState?.hasExported)
+  );
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [showGuidePreview, setShowGuidePreview] = useState(false);
   const [editingHeader, setEditingHeader] = useState(false);
   const [draftTitle, setDraftTitle] = useState(analysis.projectTitle);
   const [draftSummary, setDraftSummary] = useState(analysis.summary);
-  const [estimate, setEstimate] = useState<ProjectEstimate | null>(null);
-  const [executionPlan, setExecutionPlan] = useState<ProjectExecutionPlan | null>(null);
+  const [estimate, setEstimate] = useState<ProjectEstimate | null>(
+    initialProjectState?.estimate ?? null
+  );
+  const [executionPlan, setExecutionPlan] = useState<ProjectExecutionPlan | null>(
+    initialProjectState?.executionPlan ?? null
+  );
   const [scopeApprovals, setScopeApprovals] = useState<
     Record<string, ScopeApprovalRecord>
-  >({});
-  const [shareStatus, setShareStatus] = useState<OwnerShareStatus | null>(null);
+  >(initialProjectState?.scopeApprovals ?? {});
+  const [shareStatus, setShareStatus] = useState<OwnerShareStatus | null>(
+    initialProjectState?.shareStatus ?? null
+  );
   const createShareTriggerRef = useRef<(() => void) | null>(null);
+
+  const selectStep = (next: WorkflowStepId) => {
+    setActiveStep(next);
+    onProjectStateChange?.({ activeStep: next });
+  };
 
   const syncDownstreamStaleness = useCallback(
     (nextConfirmed: RequirementItem[]) => {
@@ -134,20 +171,48 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   // without discarding any hours or rates the user already entered.
   function handleExecutionPlanChange(nextPlan: ProjectExecutionPlan | null) {
     setExecutionPlan(nextPlan);
+    onProjectStateChange?.({ executionPlan: nextPlan });
     if (nextPlan && estimate) {
-      setEstimate(buildEstimateFromExecutionPlan(nextPlan, estimate));
+      const allowedBuildIds = new Set(
+        analysis.confirmedRequirements
+          .filter(
+            (r) =>
+              r.classification === "confirmed" &&
+              !r.evidenceStale &&
+              r.evidence.sourceSpan.verified &&
+              r.evidence.semanticSupport.status === "supported" &&
+              isBuildScopeKind(inferRequirementKind(r))
+          )
+          .map((r) => r.id)
+      );
+      const nextEst = buildEstimateFromExecutionPlan(
+        nextPlan,
+        estimate,
+        allowedBuildIds
+      );
+      setEstimate(nextEst);
+      onProjectStateChange?.({ estimate: nextEst });
     }
   }
 
   function handleSetScopeDecision(requirementId: string, decision: ScopeDecision) {
-    setScopeApprovals((prev) => ({
-      ...prev,
-      [requirementId]: {
-        requirementId,
-        decision,
-        updatedAt: new Date().toISOString(),
-      },
-    }));
+    setScopeApprovals((prev) => {
+      const next = {
+        ...prev,
+        [requirementId]: {
+          requirementId,
+          decision,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      onProjectStateChange?.({ scopeApprovals: next });
+      return next;
+    });
+  }
+
+  function handleEstimateChange(nextEstimate: ProjectEstimate | null) {
+    setEstimate(nextEstimate);
+    onProjectStateChange?.({ estimate: nextEstimate });
   }
 
   async function handleDownloadPdf() {
@@ -161,6 +226,7 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
         scopeApprovals,
       });
       setHasExported(true);
+      onProjectStateChange?.({ hasExported: true });
     } catch {
       setPdfError("Could not generate the PDF file. Please try again.");
     } finally {
@@ -477,11 +543,11 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   const activeIndex = STEP_ORDER.indexOf(activeStep);
   const goBack = () => {
     const prev = STEP_ORDER[activeIndex - 1];
-    if (prev) setActiveStep(prev);
+    if (prev) selectStep(prev);
   };
   const goNext = () => {
     const next = STEP_ORDER[activeIndex + 1];
-    if (next) setActiveStep(next);
+    if (next) selectStep(next);
   };
 
   return (
@@ -629,7 +695,7 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
       <WorkflowStepNavigator
         steps={workflowSteps}
         activeStep={activeStep}
-        onSelectStep={setActiveStep}
+        onSelectStep={selectStep}
       />
 
       {/* STEP 1 — UNDERSTAND REQUEST */}
@@ -750,7 +816,20 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
           <ClientReviewPanel
             key={analysis.id}
             analysis={analysis}
+            projectId={projectId}
+            initialShare={
+              initialProjectState?.shareId && initialProjectState.sharePublicUrl
+                ? {
+                    shareId: initialProjectState.shareId,
+                    publicUrl: initialProjectState.sharePublicUrl,
+                    status: initialProjectState.shareStatus,
+                  }
+                : null
+            }
             onStatusChange={setShareStatus}
+            onShareCreated={(shareId, sharePublicUrl) =>
+              onProjectStateChange?.({ shareId, sharePublicUrl })
+            }
             createTriggerRef={createShareTriggerRef}
           />
         </div>
@@ -780,106 +859,219 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
           analysis={analysis}
           estimate={estimate}
           executionPlan={executionPlan}
-          onChange={setEstimate}
+          onChange={handleEstimateChange}
         />
       ) : null}
 
-      {/* STEP 6 — EXPORT PROJECT BRIEF */}
+      {/* STEP 6 — YOUR PROJECT BUILD GUIDE & FINAL BRIEF */}
       {activeStep === "export" ? (
-        <section className="rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-6">
-          <div className="flex items-center gap-2.5 border-b border-border pb-4">
-            <FileDown className="h-5 w-5 text-primary" aria-hidden="true" />
-            <div>
-              <h3 className="text-base font-semibold text-foreground">
-                Export Project Brief
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Downloads the latest edited state — clearly distinguishing original
-                client facts, client clarifications, human approvals, AI proposals,
-                and preliminary estimates.
-              </p>
+        <section className="space-y-6 rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+            <div className="flex items-center gap-2.5">
+              <FileDown className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+              <div>
+                <h3 className="text-base font-semibold text-foreground">
+                  Download your Project Build Guide
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Your complete instructions for developing this project from initial
+                  setup to final deployment.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowGuidePreview((prev) => !prev)}
+                aria-expanded={showGuidePreview}
+              >
+                {showGuidePreview ? "Hide preview" : "Preview guide"}
+              </Button>
+              <CopyButton
+                text={formatCompleteBrief(analysis, {
+                  estimate,
+                  shareStatus,
+                  executionPlan,
+                  scopeApprovals,
+                })}
+                label="Copy complete guide"
+                copiedLabel="Guide copied"
+                variant="secondary"
+                size="sm"
+              />
+              <Button size="sm" onClick={handleDownloadPdf} disabled={exportingPdf}>
+                {exportingPdf ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    Preparing PDF...
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download complete PDF
+                  </>
+                )}
+              </Button>
             </div>
           </div>
 
-          <ul className="mt-4 grid gap-2 text-xs sm:grid-cols-2">
-            {[
-              { label: "Original request & project summary", ready: true },
-              {
-                label: `Confirmed (${analysis.confirmedRequirements.length}) & Unclear (${analysis.unclearRequirements.length}) requirements with quotes`,
-                ready: true,
-              },
-              {
-                label: `Missing decisions (${analysis.missingDecisions.length}) & Contradictions (${analysis.contradictions.length})`,
-                ready: true,
-              },
-              {
-                label: `Deliverables (${analysis.deliverables.length}) & Questions (${analysis.clientQuestions.length})`,
-                ready: true,
-              },
-              {
-                label: `Client clarification responses (${responseEvents.length})`,
-                ready: responseEvents.length > 0,
-              },
-              {
-                label: `Scope decisions (${Object.keys(scopeApprovals).length})`,
-                ready: Object.keys(scopeApprovals).length > 0,
-              },
-              {
-                label: executionPlan
-                  ? `Project execution plan (${executionPlan.steps.length} steps + tech & UI direction)`
-                  : "Project execution plan (not yet generated)",
-                ready: Boolean(executionPlan),
-              },
-              {
-                label: estimate
-                  ? `Preliminary PERT estimate (${estimate.tasks.length} tasks)`
-                  : "Preliminary PERT estimate (not yet generated)",
-                ready: Boolean(estimate),
-              },
-            ].map((item) => (
-              <li
-                key={item.label}
-                className="flex items-center gap-2 rounded-md bg-background px-3 py-2 text-slate-700"
-              >
-                <CheckCircle2
-                  className={
-                    item.ready
-                      ? "h-3.5 w-3.5 shrink-0 text-confirmed"
-                      : "h-3.5 w-3.5 shrink-0 text-border-strong"
-                  }
-                  aria-hidden="true"
-                />
-                <span>{item.label}</span>
-              </li>
-            ))}
-          </ul>
-
-          <div className="mt-5 flex flex-wrap items-center gap-2">
-            <CopyButton
-              text={formatCompleteBrief(analysis, {
+          {showGuidePreview ? (
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-4 font-sans text-xs leading-6 text-slate-700">
+              {formatCompleteBrief(analysis, {
                 estimate,
                 shareStatus,
                 executionPlan,
                 scopeApprovals,
               })}
-              label="Copy complete brief"
-              copiedLabel="Brief copied"
-              variant="secondary"
-              size="default"
-            />
-            <Button onClick={handleDownloadPdf} disabled={exportingPdf}>
-              {exportingPdf ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Preparing PDF...
-                </>
+            </pre>
+          ) : null}
+
+          {/* Summary grid separating facts, approvals, pending decisions & AI proposals */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-md bg-background p-4 text-xs">
+              <h4 className="font-semibold text-foreground">Client requirements</h4>
+              <p className="mt-1 text-slate-700">
+                {analysis.confirmedRequirements.length} confirmed &middot;{" "}
+                {analysis.unclearRequirements.length} unclear &middot;{" "}
+                {analysis.contradictions.length} contradictions
+              </p>
+            </div>
+            <div className="rounded-md bg-background p-4 text-xs">
+              <h4 className="font-semibold text-foreground">Freelancer-approved scope</h4>
+              <p className="mt-1 text-slate-700">
+                {
+                  Object.values(scopeApprovals).filter((s) => s.decision === "included")
+                    .length
+                }{" "}
+                approved &middot;{" "}
+                {
+                  Object.values(scopeApprovals).filter((s) => s.decision === "excluded")
+                    .length
+                }{" "}
+                excluded
+              </p>
+            </div>
+            <div className="rounded-md bg-background p-4 text-xs">
+              <h4 className="font-semibold text-foreground">Pending client decisions</h4>
+              <p className="mt-1 text-slate-700">
+                {analysis.missingDecisions.length} missing decision
+                {analysis.missingDecisions.length === 1 ? "" : "s"} &middot;{" "}
+                {responseEvents.length} client response
+                {responseEvents.length === 1 ? "" : "s"}
+              </p>
+            </div>
+            <div className="rounded-md bg-background p-4 text-xs">
+              <h4 className="font-semibold text-foreground">
+                AI recommendations awaiting approval
+              </h4>
+              <p className="mt-1 text-slate-700">
+                {executionPlan
+                  ? `${executionPlan.techStack.filter((t) => t.approvalStatus === "pending_approval").length} tech choices · ${executionPlan.designDirection.approvalStatus === "pending_approval" ? "Design direction pending" : `Design: ${executionPlan.designDirection.approvalStatus}`}`
+                  : "Create your build plan in Step 4 to see proposals."}
+              </p>
+            </div>
+          </div>
+
+          {/* Complete numbered development sequence */}
+          <div>
+            <h4 className="text-sm font-semibold text-foreground">
+              Numbered development steps
+            </h4>
+            {!executionPlan ? (
+              <p className="mt-2 rounded-md border border-dashed border-border bg-background px-4 py-4 text-xs text-muted-foreground">
+                No execution plan created yet. Return to{" "}
+                <button
+                  type="button"
+                  onClick={() => setActiveStep("plan")}
+                  className="cursor-pointer font-medium text-primary hover:underline"
+                >
+                  Step 4 — Execution Plan
+                </button>{" "}
+                to generate the step-by-step build sequence.
+              </p>
+            ) : (
+              <ol className="mt-3 divide-y divide-border rounded-md border border-border">
+                {executionPlan.steps.map((step, idx) => (
+                  <li key={step.id} className="space-y-1 p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        Step {step.stepNumber}: {step.title}
+                      </span>
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        {idx === 0
+                          ? "Start here"
+                          : idx === executionPlan.steps.length - 1
+                            ? "Final step"
+                            : idx === 1
+                              ? "After this"
+                              : "Then continue"}
+                      </span>
+                    </div>
+                    <p className="leading-5 text-slate-700">
+                      <strong>Build:</strong> {step.whatToDo}
+                    </p>
+                    <p className="text-muted-foreground">
+                      <strong>Tools:</strong>{" "}
+                      {step.toolsAndTech.join(", ") || "TBD"} &middot;{" "}
+                      <strong>First:</strong>{" "}
+                      {step.dependencies.length > 0
+                        ? step.dependencies.join(", ")
+                        : "Start right away"}
+                    </p>
+                    <p className="text-muted-foreground">
+                      <strong>Ready before next step:</strong> {step.expectedOutput}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+
+          {/* Testing, Deployment & Time/Cost summary */}
+          <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2 text-xs">
+            <div>
+              <h4 className="font-semibold text-foreground">
+                Testing, quality &amp; handover
+              </h4>
+              {executionPlan && executionPlan.engineeringPractices.length > 0 ? (
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                  {executionPlan.engineeringPractices.slice(0, 5).map((p, idx) => (
+                    <li key={idx}>
+                      <strong>{p.practice}</strong> ({p.appliesToPhase})
+                    </li>
+                  ))}
+                </ul>
               ) : (
-                <>
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                  Download complete PDF
-                </>
+                <p className="mt-1 text-muted-foreground">
+                  Review responsive UI, error handling, tests, and deployment before handover.
+                </p>
               )}
-            </Button>
+            </div>
+            <div>
+              <h4 className="font-semibold text-foreground">Time &amp; cost estimate</h4>
+              {estimate ? (
+                <p className="mt-1.5 leading-5 text-slate-700">
+                  {estimate.tasks.length} implementation tasks synced
+                  {estimate.hourlyRate
+                    ? ` at ${estimate.currency} ${estimate.hourlyRate}/hr (${estimate.contingencyPercent}% suggested contingency).`
+                    : ". Enter your hourly rate in Step 5 to calculate labour cost."}
+                  {estimate.isStale ? " (Review needed — scope changed.)" : ""}
+                </p>
+              ) : (
+                <p className="mt-1 text-muted-foreground">
+                  Not yet generated. Visit{" "}
+                  <button
+                    type="button"
+                    onClick={() => setActiveStep("estimate")}
+                    className="cursor-pointer font-medium text-primary hover:underline"
+                  >
+                    Step 5 — Estimate
+                  </button>{" "}
+                  when build scope is confirmed.
+                </p>
+              )}
+            </div>
           </div>
         </section>
       ) : null}

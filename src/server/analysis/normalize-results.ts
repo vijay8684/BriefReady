@@ -16,6 +16,7 @@ import {
 import { prioritizeAndDeduplicateQuestions } from "@/server/questions/prioritize-questions";
 import { assertUniqueTempIds } from "@/server/validation/analysis-validator";
 import { createId } from "@/lib/utils/id";
+import { inferRequirementKind } from "@/lib/utils/requirement-kind";
 
 export interface NormalizeOptions {
   originalRequest: string;
@@ -130,11 +131,18 @@ export async function normalizeAnalysisResults(
     }
 
     const statement = req.statement.trim();
+    const kind = inferRequirementKind({
+      kind: req.kind,
+      title: req.title.trim(),
+      statement,
+      category: req.category.trim() || "Scope",
+    });
     const item: RequirementItem = {
       id: stableId,
       title: req.title.trim(),
       statement,
       originalStatement: statement,
+      kind,
       classification: finalClassification,
       originalClassification: req.classification,
       downgradeReason,

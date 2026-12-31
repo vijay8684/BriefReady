@@ -25,14 +25,26 @@ export function round2(value: number): number {
 }
 
 /**
- * Deterministic PERT formula: E = (O + 4M + P) / 6
+ * Deterministic full-precision PERT formula: E = (O + 4M + P) / 6
+ * Used internally before rounding display outputs.
+ */
+export function calculatePertHoursExact(
+  optimistic: number,
+  mostLikely: number,
+  pessimistic: number
+): number {
+  return (optimistic + 4 * mostLikely + pessimistic) / 6;
+}
+
+/**
+ * Display-rounded PERT formula: E = (O + 4M + P) / 6
  */
 export function calculatePertHours(
   optimistic: number,
   mostLikely: number,
   pessimistic: number
 ): number {
-  return round2((optimistic + 4 * mostLikely + pessimistic) / 6);
+  return round2(calculatePertHoursExact(optimistic, mostLikely, pessimistic));
 }
 
 export function validateTaskHours(
@@ -59,25 +71,25 @@ export function calculateEstimateSummary(input: {
   externalExpenses: ExternalExpenseItem[];
 }): PertSummary {
   const taskExpectedHours: Record<string, number> = {};
-  let totalOptimisticHours = 0;
-  let totalExpectedHours = 0;
-  let totalPessimisticHours = 0;
+  let rawOptimisticHours = 0;
+  let rawExpectedHours = 0;
+  let rawPessimisticHours = 0;
 
   for (const task of input.tasks) {
-    const expected = calculatePertHours(
+    const exactExpected = calculatePertHoursExact(
       task.optimisticHours,
       task.mostLikelyHours,
       task.pessimisticHours
     );
-    taskExpectedHours[task.id] = expected;
-    totalOptimisticHours += task.optimisticHours;
-    totalExpectedHours += expected;
-    totalPessimisticHours += task.pessimisticHours;
+    taskExpectedHours[task.id] = round2(exactExpected);
+    rawOptimisticHours += task.optimisticHours;
+    rawExpectedHours += exactExpected;
+    rawPessimisticHours += task.pessimisticHours;
   }
 
-  totalOptimisticHours = round2(totalOptimisticHours);
-  totalExpectedHours = round2(totalExpectedHours);
-  totalPessimisticHours = round2(totalPessimisticHours);
+  const totalOptimisticHours = round2(rawOptimisticHours);
+  const totalExpectedHours = round2(rawExpectedHours);
+  const totalPessimisticHours = round2(rawPessimisticHours);
 
   const hasValidRate =
     input.hourlyRate !== null &&
@@ -90,16 +102,15 @@ export function calculateEstimateSummary(input: {
     Math.min(100, Number.isFinite(input.contingencyPercent) ? input.contingencyPercent : 0)
   );
 
-  const optimisticLabourCost = hasValidRate ? round2(totalOptimisticHours * rate) : null;
-  const expectedLabourCost = hasValidRate ? round2(totalExpectedHours * rate) : null;
-  const pessimisticLabourCost = hasValidRate ? round2(totalPessimisticHours * rate) : null;
-  const contingencyAmount =
-    expectedLabourCost !== null
-      ? round2(expectedLabourCost * (clampedContingency / 100))
-      : null;
-  const suggestedPlanningBudget =
-    expectedLabourCost !== null && contingencyAmount !== null
-      ? round2(expectedLabourCost + contingencyAmount)
+  // Full internal precision for pricing arithmetic; round only outputs to 2 decimals.
+  const rawOptimisticCost = hasValidRate ? rawOptimisticHours * rate : null;
+  const rawExpectedCost = hasValidRate ? rawExpectedHours * rate : null;
+  const rawPessimisticCost = hasValidRate ? rawPessimisticHours * rate : null;
+  const rawContingency =
+    rawExpectedCost !== null ? rawExpectedCost * (clampedContingency / 100) : null;
+  const rawSuggestedBudget =
+    rawExpectedCost !== null && rawContingency !== null
+      ? rawExpectedCost + rawContingency
       : null;
 
   const externalExpensesTotal = round2(
@@ -114,24 +125,34 @@ export function calculateEstimateSummary(input: {
     totalOptimisticHours,
     totalExpectedHours,
     totalPessimisticHours,
-    optimisticLabourCost,
-    expectedLabourCost,
-    pessimisticLabourCost,
-    contingencyAmount,
-    suggestedPlanningBudget,
+    optimisticLabourCost: rawOptimisticCost !== null ? round2(rawOptimisticCost) : null,
+    expectedLabourCost: rawExpectedCost !== null ? round2(rawExpectedCost) : null,
+    pessimisticLabourCost: rawPessimisticCost !== null ? round2(rawPessimisticCost) : null,
+    contingencyAmount: rawContingency !== null ? round2(rawContingency) : null,
+    suggestedPlanningBudget:
+      rawSuggestedBudget !== null ? round2(rawSuggestedBudget) : null,
     externalExpensesTotal,
+    totalEstimatedCostWithExpenses:
+      rawSuggestedBudget !== null
+        ? round2(rawSuggestedBudget + externalExpensesTotal)
+        : null,
   };
 }
 
 export function formatMoney(amount: number, currency: EstimateCurrency): string {
+  const hasCents = Math.abs(amount - Math.round(amount)) > 0.005;
   try {
     return new Intl.NumberFormat(CURRENCY_LOCALE[currency], {
       style: "currency",
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: hasCents ? 2 : 0,
+      maximumFractionDigits: hasCents ? 2 : 0,
     }).format(amount);
   } catch {
-    return `${CURRENCY_SYMBOL[currency]}${Math.round(amount).toLocaleString()}`;
+    return `${CURRENCY_SYMBOL[currency]}${amount.toLocaleString(undefined, {
+      minimumFractionDigits: hasCents ? 2 : 0,
+      maximumFractionDigits: hasCents ? 2 : 0,
+    })}`;
   }
 }
 
@@ -147,16 +168,29 @@ import type { ProjectEstimate } from "@/features/estimation/types/estimate";
  * exact same task IDs. Preserves any freelancer-edited O/M/P hours and flags
  * changed tasks for review without inventing an hourly rate.
  */
+const CONSTRAINT_ONLY_TASK =
+  /\b(timeline\s+(?:and|&)\s+scope\s+alignment|deadline\s+alignment|schedule\s+alignment)\b/i;
+
 export function buildEstimateFromExecutionPlan(
   plan: ProjectExecutionPlan,
-  existingEstimate: ProjectEstimate | null
+  existingEstimate: ProjectEstimate | null,
+  allowedBuildRequirementIds?: Set<string>
 ): ProjectEstimate {
   const existingMap = new Map(
     (existingEstimate?.tasks ?? []).map((t) => [t.id, t])
   );
 
   const tasks: EstimateTask[] = plan.steps
-    .filter((step) => step.origin !== "recommendation" || step.linkedRequirementIds.length > 0)
+    .filter((step) => {
+      if (CONSTRAINT_ONLY_TASK.test(step.title)) return false;
+      if (step.origin === "recommendation" && step.linkedRequirementIds.length === 0) {
+        return false;
+      }
+      if (allowedBuildRequirementIds && step.linkedRequirementIds.length > 0) {
+        return step.linkedRequirementIds.some((id) => allowedBuildRequirementIds.has(id));
+      }
+      return step.linkedRequirementIds.length > 0 || step.origin === "prerequisite";
+    })
     .map((step) => {
       const prior = existingMap.get(step.id);
       const o = prior?.optimisticHours ?? step.optimisticHours ?? 2;

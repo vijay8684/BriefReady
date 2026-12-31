@@ -14,6 +14,11 @@ import type {
   ScopeApprovalRecord,
 } from "@/features/execution-plan/types/plan";
 import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
+import {
+  REQUIREMENT_KIND_LABEL,
+  inferRequirementKind,
+  isBuildScopeKind,
+} from "@/lib/utils/requirement-kind";
 
 export function formatRequirementsSection(
   heading: string,
@@ -23,8 +28,9 @@ export function formatRequirementsSection(
     return `${heading}\n- None identified.`;
   }
   const lines = items.map((item, idx) => {
+    const kind = inferRequirementKind(item);
     const parts = [
-      `${idx + 1}. ${item.title} [${item.category}]`,
+      `${idx + 1}. ${item.title} [${REQUIREMENT_KIND_LABEL[kind]} · ${item.category}]`,
       `   Statement: ${item.statement}`,
     ];
     if (item.evidenceStale) {
@@ -153,7 +159,7 @@ export function formatEstimateSection(estimate: ProjectEstimate): string {
     );
   }
   lines.push(
-    `Scope: Evidence-verified Confirmed requirements only (excludes Unclear and Missing items).`,
+    `Scope: Evidence-verified Confirmed features and deliverables only (excludes Unclear items, Missing decisions, unapproved AI proposals, and non-build constraints such as deadlines).`,
     ""
   );
   estimate.tasks.forEach((task, idx) => {
@@ -177,10 +183,12 @@ export function formatEstimateSection(estimate: ProjectEstimate): string {
   ) {
     lines.push(
       `Hourly Rate: ${formatMoney(estimate.hourlyRate, estimate.currency)}/hr`,
-      `Expected Labour Cost: ${formatMoney(summary.expectedLabourCost, estimate.currency)}`,
+      `Expected Labour Price: ${formatMoney(summary.expectedLabourCost, estimate.currency)}`,
       `Contingency (${estimate.contingencyPercent}%): ${formatMoney(summary.contingencyAmount, estimate.currency)}`,
       `Suggested Planning Budget: ${formatMoney(summary.suggestedPlanningBudget, estimate.currency)}`
     );
+  } else {
+    lines.push("Hourly rate not entered — monetary pricing has not been calculated.");
   }
   if (estimate.externalExpenses.length > 0) {
     lines.push(
@@ -188,6 +196,11 @@ export function formatEstimateSection(estimate: ProjectEstimate): string {
         .map((e) => `${e.name}: ${formatMoney(e.amount, estimate.currency)}`)
         .join(", ")} (Total: ${formatMoney(summary.externalExpensesTotal, estimate.currency)})`
     );
+    if (summary.totalEstimatedCostWithExpenses !== null) {
+      lines.push(
+        `Total Estimated Project Cost (incl. external expenses): ${formatMoney(summary.totalEstimatedCostWithExpenses, estimate.currency)}`
+      );
+    }
   }
   return lines.join("\n");
 }
@@ -197,23 +210,44 @@ export function formatExecutionPlanSection(plan: ProjectExecutionPlan): string {
     `Project Execution Plan (${plan.projectType})`,
     plan.overview,
     "",
-    "Technology Stack Recommendations:",
-    ...plan.techStack.map(
-      (t) =>
-        `- ${t.layer}: ${t.recommended} [${t.approvalStatus}]${t.quote ? ` (Quote: "${t.quote}")` : ""}`
-    ),
+    "Technology Stack & Provenance:",
+    ...plan.techStack.map((t) => {
+      const label =
+        t.approvalStatus === "client_specified"
+          ? "Client specified"
+          : t.approvalStatus === "approved"
+            ? "AI proposed — approved"
+            : t.approvalStatus === "rejected"
+              ? "AI proposed — rejected"
+              : "AI proposed — approval required";
+      const evidence =
+        t.quote && t.approvalStatus === "client_specified"
+          ? ` (Quote: "${t.quote}")`
+          : " (No direct client quotation)";
+      return `- ${t.layer}: ${t.recommended} [${label}]${evidence}`;
+    }),
     "",
-    `UI/UX & Theme Direction [${plan.designDirection.approvalStatus}]:`,
+    `UI/UX & Theme Direction [${plan.designDirection.approvalStatus === "client_specified" ? "Client specified" : plan.designDirection.approvalStatus === "approved" ? "Approved" : plan.designDirection.approvalStatus === "rejected" ? "Needs revision" : "AI proposed — approval required"}]:`,
     `- Mood: ${plan.designDirection.proposedDirection.mood}`,
     `- Colours: ${plan.designDirection.proposedDirection.colors}`,
     `- Typography: ${plan.designDirection.proposedDirection.typography}`,
     `- Layout: ${plan.designDirection.proposedDirection.layout}`,
     "",
-    "Development Sequence:",
-    ...plan.steps.map((s) => {
-      const deps = s.dependencies.length ? ` | Depends on: ${s.dependencies.join(", ")}` : "";
+    "How to Build This Project (Numbered Sequence):",
+    ...plan.steps.map((s, idx) => {
+      const order =
+        idx === 0
+          ? "Start here"
+          : idx === plan.steps.length - 1
+            ? "Final step"
+            : idx === 1
+              ? "After this"
+              : "Then continue";
+      const deps = s.dependencies.length ? s.dependencies.join(", ") : "None";
+      const tools = s.toolsAndTech.join(", ") || "TBD";
       const links = s.linkedRequirementIds.length ? ` | Reqs: ${s.linkedRequirementIds.join(", ")}` : "";
-      return `${s.stepNumber}. [${s.status}] ${s.title} (${s.phase} · ${s.origin}${links}${deps})\n   Do: ${s.whatToDo}\n   Done when: ${s.completionCriteria}`;
+      const tests = s.recommendedTests.length ? `\n   Tests: ${s.recommendedTests.join("; ")}` : "";
+      return `Step ${s.stepNumber} (${order}): ${s.title} (${s.phase} · ${s.origin}${links})\n   Build: ${s.whatToDo}\n   Why: ${s.whyNecessary}\n   Tools: ${tools}\n   Prerequisites: ${deps}\n   Output: ${s.expectedOutput}\n   Done when: ${s.completionCriteria}${tests}`;
     }),
   ];
   return lines.join("\n");
@@ -228,8 +262,15 @@ export function formatCompleteBrief(
     scopeApprovals?: Record<string, ScopeApprovalRecord>;
   }
 ): string {
+  const confirmedBuild = analysis.confirmedRequirements.filter((r) =>
+    isBuildScopeKind(inferRequirementKind(r))
+  );
+  const confirmedConstraints = analysis.confirmedRequirements.filter(
+    (r) => !isBuildScopeKind(inferRequirementKind(r))
+  );
+
   const sections = [
-    `BRIEFREADY PROJECT BRIEF`,
+    `YOUR PROJECT BUILD GUIDE & FINAL BRIEF (BRIEFREADY)`,
     `Project: ${analysis.projectTitle}`,
     `Generated: ${new Date(analysis.analyzedAt).toLocaleString()}`,
     `Summary: ${analysis.summary}`,
@@ -237,17 +278,39 @@ export function formatCompleteBrief(
     "---",
     "",
     formatRequirementsSection(
-      `Confirmed Requirements (${analysis.confirmedRequirements.length})`,
-      analysis.confirmedRequirements
+      `Confirmed — Build Scope Features & Deliverables (${confirmedBuild.length})`,
+      confirmedBuild
     ),
     "",
     formatRequirementsSection(
-      `Unclear Requirements (${analysis.unclearRequirements.length})`,
+      `Confirmed — Project Constraints & Preferences (${confirmedConstraints.length})`,
+      confirmedConstraints
+    ),
+    "",
+    formatRequirementsSection(
+      `Unclear — Needs Clarification (${analysis.unclearRequirements.length})`,
       analysis.unclearRequirements
     ),
     "",
     formatMissingDecisionsSection(analysis.missingDecisions),
   ];
+
+  if (extras?.scopeApprovals && Object.keys(extras.scopeApprovals).length > 0) {
+    const labelFor = (d: string) =>
+      d === "included"
+        ? "Approved for project scope"
+        : d === "excluded"
+          ? "Excluded"
+          : d === "conditional"
+            ? "Needs clarification"
+            : "Awaiting decision";
+    sections.push(
+      "",
+      `Freelancer Scope Decisions\n${Object.values(extras.scopeApprovals)
+        .map((s) => `- ${s.requirementId}: ${labelFor(s.decision)}`)
+        .join("\n")}`
+    );
+  }
 
   if (analysis.contradictions.length > 0) {
     sections.push("", formatContradictionsSection(analysis.contradictions));

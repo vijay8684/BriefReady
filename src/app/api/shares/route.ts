@@ -10,6 +10,8 @@ import {
 } from "@/server/validation/request-body";
 import { createShareRequestSchema } from "@/lib/schemas/share";
 import { DatabaseConfigError } from "@/server/db/supabase-admin";
+import { resolveWorkspaceId } from "@/server/security/workspace";
+import { updateProjectRecord } from "@/server/projects/project-service";
 import {
   ShareServiceError,
   createShareSession,
@@ -89,11 +91,37 @@ export async function POST(request: Request) {
   }
 
   try {
+    let workspaceId: string | null = null;
+    if (parsed.data.projectId) {
+      try {
+        workspaceId = await resolveWorkspaceId(request);
+      } catch {
+        workspaceId = null;
+      }
+    }
+
     const created = await createShareSession({
       analysis: parsed.data.analysis,
       expiresInDays: parsed.data.expiresInDays,
       baseOrigin: resolveBaseOrigin(request),
+      workspaceId,
+      projectId: parsed.data.projectId ?? null,
     });
+
+    if (workspaceId && parsed.data.projectId) {
+      try {
+        await updateProjectRecord({
+          workspaceId,
+          projectId: parsed.data.projectId,
+          patch: {
+            shareId: created.shareId,
+            sharePublicUrl: created.publicUrl,
+          },
+        });
+      } catch {
+        // Share link succeeded even if project link update failed transiently
+      }
+    }
 
     return NextResponse.json(
       {

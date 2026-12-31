@@ -25,6 +25,10 @@ import { verifyQuotation } from "@/server/evidence/verify-quotation";
 import { parseModelJson, ValidationError } from "@/server/validation/analysis-validator";
 import { computeRequirementFingerprint, round2, validateTaskHours } from "@/lib/utils/pert";
 import { createId } from "@/lib/utils/id";
+import {
+  inferRequirementKind,
+  isConstraintOrPreferenceKind,
+} from "@/lib/utils/requirement-kind";
 
 /**
  * Normalizes and strictly validates a raw Gemini execution plan:
@@ -34,6 +38,148 @@ import { createId } from "@/lib/utils/id";
  * - Cleans self-dependencies and unknown dependency IDs, keeping dependency ordering safe.
  * - Marks tasks blocked by pending decisions as status="blocked".
  */
+const KNOWN_TECH_NAMES: Array<{ label: string; pattern: RegExp }> = [
+  { label: "Python", pattern: /\bpython\b/i },
+  { label: "Streamlit", pattern: /\bstreamlit\b/i },
+  { label: "Flask", pattern: /\bflask\b/i },
+  { label: "FastAPI", pattern: /\bfastapi\b/i },
+  { label: "Django", pattern: /\bdjango\b/i },
+  { label: "Gradio", pattern: /\bgradio\b/i },
+  { label: "OpenAI", pattern: /\bopenai\b/i },
+  { label: "Anthropic", pattern: /\banthropic\b/i },
+  { label: "Claude", pattern: /\bclaude\b/i },
+  { label: "Gemini", pattern: /\bgemini\b/i },
+  { label: "LangChain", pattern: /\blangchain\b/i },
+  { label: "Next.js", pattern: /\bnext\.?js\b/i },
+  { label: "React", pattern: /\breact\b/i },
+  { label: "Vue", pattern: /\bvue(?:\.?js)?\b/i },
+  { label: "Angular", pattern: /\bangular\b/i },
+  { label: "Svelte", pattern: /\bsvelte(?:kit)?\b/i },
+  { label: "Tailwind CSS", pattern: /\btailwind(?:\s*css)?\b/i },
+  { label: "Node.js", pattern: /\bnode\.?js\b/i },
+  { label: "Express", pattern: /\bexpress(?:\.?js)?\b/i },
+  { label: "TypeScript", pattern: /\btypescript\b/i },
+  { label: "JavaScript", pattern: /\bjavascript\b/i },
+  { label: "PostgreSQL", pattern: /\bpostgres(?:ql)?\b/i },
+  { label: "MySQL", pattern: /\bmysql\b/i },
+  { label: "MongoDB", pattern: /\bmongo(?:db)?\b/i },
+  { label: "SQLite", pattern: /\bsqlite\b/i },
+  { label: "Supabase", pattern: /\bsupabase\b/i },
+  { label: "Firebase", pattern: /\bfirebase\b/i },
+  { label: "Redis", pattern: /\bredis\b/i },
+  { label: "Stripe", pattern: /\bstripe\b/i },
+  { label: "Razorpay", pattern: /\brazorpay\b/i },
+  { label: "Vercel", pattern: /\bvercel\b/i },
+  { label: "Netlify", pattern: /\bnetlify\b/i },
+  { label: "AWS", pattern: /\baws\b/i },
+  { label: "WordPress", pattern: /\bwordpress\b/i },
+];
+
+/**
+ * Enforces strict single-technology provenance so AI-added frameworks or
+ * providers (e.g., Streamlit, OpenAI) are NEVER bundled under a client quote
+ * that only mentioned "Python".
+ */
+function splitAndVerifyTechStackItem(
+  item: RawGeminiExecutionPlan["techStack"][number],
+  originalRequest: string,
+  nextId: () => string
+): TechStackRecommendation[] {
+  const rawQuote = item.quote?.trim();
+  const span = rawQuote ? verifyQuotation(originalRequest, rawQuote) : null;
+  const mentionedInRecommended = KNOWN_TECH_NAMES.filter((t) =>
+    t.pattern.test(item.recommended)
+  );
+  const clientMentioned = mentionedInRecommended.filter((t) =>
+    t.pattern.test(originalRequest)
+  );
+  const aiAdded = mentionedInRecommended.filter(
+    (t) => !t.pattern.test(originalRequest)
+  );
+
+  // Compound case like "Python with Streamlit": split cleanly into separate decisions!
+  if (clientMentioned.length > 0 && aiAdded.length > 0) {
+    const results: TechStackRecommendation[] = [];
+
+    for (const tech of clientMentioned) {
+      const exactMatch = originalRequest.match(tech.pattern);
+      const quoteText = span?.verified && tech.pattern.test(span.quote)
+        ? span.quote
+        : exactMatch?.[0];
+      const verifiedSpan = quoteText ? verifyQuotation(originalRequest, quoteText) : null;
+      results.push({
+        id: nextId(),
+        layer: item.layer.trim(),
+        recommended: tech.label,
+        rationale: "Explicitly specified by the client.",
+        source: verifiedSpan?.verified ? "client_specified" : "ai_proposed",
+        quote: verifiedSpan?.verified ? verifiedSpan.quote : undefined,
+        quoteVerified: verifiedSpan?.verified,
+        alternatives: [],
+        approvalStatus: verifiedSpan?.verified ? "client_specified" : "pending_approval",
+      });
+    }
+
+    for (const tech of aiAdded) {
+      results.push({
+        id: nextId(),
+        layer: "Framework / Tool",
+        recommended: tech.label,
+        rationale: item.rationale.trim(),
+        source: "ai_proposed",
+        quote: undefined,
+        quoteVerified: undefined,
+        alternatives: item.alternatives.filter(Boolean),
+        approvalStatus: "pending_approval",
+      });
+    }
+
+    return results;
+  }
+
+  // Single unmentioned technology (e.g., "OpenAI" or "Streamlit") can NEVER be client_specified
+  if (aiAdded.length > 0 && clientMentioned.length === 0) {
+    return [
+      {
+        id: nextId(),
+        layer: item.layer.trim(),
+        recommended: item.recommended.trim(),
+        rationale: item.rationale.trim(),
+        source: "ai_proposed",
+        quote: undefined,
+        quoteVerified: undefined,
+        alternatives: item.alternatives.filter(Boolean),
+        approvalStatus: "pending_approval",
+      },
+    ];
+  }
+
+  // If no known token list matched, still verify the verbatim quote exists AND matches recommended words
+  const isTrulyClientSpecified =
+    item.source === "client_specified" &&
+    Boolean(span?.verified) &&
+    (clientMentioned.length > 0 ||
+      item.recommended
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3)
+        .some((w) => (span?.quote ?? "").toLowerCase().includes(w)));
+
+  return [
+    {
+      id: nextId(),
+      layer: item.layer.trim(),
+      recommended: item.recommended.trim(),
+      rationale: item.rationale.trim(),
+      source: isTrulyClientSpecified ? "client_specified" : "ai_proposed",
+      quote: isTrulyClientSpecified ? span?.quote : undefined,
+      quoteVerified: isTrulyClientSpecified ? true : undefined,
+      alternatives: item.alternatives.filter(Boolean),
+      approvalStatus: isTrulyClientSpecified ? "client_specified" : "pending_approval",
+    },
+  ];
+}
+
 export function normalizeExecutionPlan(input: {
   raw: RawGeminiExecutionPlan;
   originalRequest: string;
@@ -43,25 +189,12 @@ export function normalizeExecutionPlan(input: {
 }): ProjectExecutionPlan {
   const { raw, originalRequest, modelUsed, allowedConfirmedIds, baselineRequirementHashes } = input;
 
-  // 1. Validate tech stack source honesty
-  const techStack: TechStackRecommendation[] = raw.techStack.map((item, idx) => {
-    const rawQuote = item.quote?.trim();
-    const span = rawQuote ? verifyQuotation(originalRequest, rawQuote) : null;
-    const isTrulyClientSpecified =
-      item.source === "client_specified" && Boolean(span?.verified);
-
-    return {
-      id: `tech_${idx + 1}`,
-      layer: item.layer.trim(),
-      recommended: item.recommended.trim(),
-      rationale: item.rationale.trim(),
-      source: isTrulyClientSpecified ? "client_specified" : "ai_proposed",
-      quote: span?.verified ? span.quote : rawQuote,
-      quoteVerified: span ? span.verified : undefined,
-      alternatives: item.alternatives.filter(Boolean),
-      approvalStatus: isTrulyClientSpecified ? "client_specified" : "pending_approval",
-    };
-  });
+  // 1. Validate tech stack source honesty (never bundle AI additions under client quotes!)
+  let techSeq = 1;
+  const nextTechId = () => `tech_${techSeq++}`;
+  const techStack: TechStackRecommendation[] = raw.techStack.flatMap((item) =>
+    splitAndVerifyTechStackItem(item, originalRequest, nextTechId)
+  );
 
   // 2. Validate design preferences honesty
   const verifiedPrefs = raw.designDirection.clientPreferences
@@ -192,6 +325,22 @@ export async function generateProjectExecutionPlan(
   const verifiedConfirmed = filterVerifiedConfirmedRequirements(
     input.confirmedRequirements
   );
+  const constraintsAndPreferences = input.confirmedRequirements
+    .filter(
+      (r) =>
+        r.classification === "confirmed" &&
+        !r.evidenceStale &&
+        r.evidence.sourceSpan.verified &&
+        r.evidence.semanticSupport.status === "supported" &&
+        isConstraintOrPreferenceKind(inferRequirementKind(r))
+    )
+    .map((r) => ({
+      id: r.id,
+      title: r.title,
+      statement: r.statement,
+      category: r.category,
+      kind: inferRequirementKind(r),
+    }));
 
   const allowedConfirmedIds = new Set(verifiedConfirmed.map((r) => r.id));
   const baselineRequirementHashes: Record<string, string> = {};
@@ -212,6 +361,7 @@ export async function generateProjectExecutionPlan(
         statement: r.statement,
         category: r.category,
       })),
+      constraintsAndPreferences,
       unclearRequirements: input.unclearRequirements.map((r) => ({
         id: r.id,
         title: r.title,
