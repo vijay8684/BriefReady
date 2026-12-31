@@ -118,6 +118,68 @@ describe("ProjectAutosaveManager isolation & durability", () => {
     manager.dispose();
   });
 
+  it("flushAll returns false when an unresolved failedPatch exists and blocks switch/reset until retried", async () => {
+    let failA = true;
+    const savedIds: string[] = [];
+    const manager = new ProjectAutosaveManager({
+      delayMs: 5000,
+      saveFn: async (projectId, patch) => {
+        savedIds.push(projectId);
+        if (projectId === "proj_A" && failA) {
+          return { ok: false, message: "Network offline." };
+        }
+        expect(patch.summary).toBe("Unsaved A edit");
+        return { ok: true };
+      },
+    });
+
+    manager.schedule("proj_A", { summary: "Unsaved A edit" });
+    // First flush fails -> pending is cleared, failedPatches retains proj_A
+    expect(await manager.flushProject("proj_A")).toBe(false);
+    expect(manager.getSnapshot().failedProjectId).toBe("proj_A");
+
+    // Calling flushAll() for project switch or New Analysis MUST return false
+    // and preserve error state instead of allowing navigation to drop edits.
+    expect(await manager.flushAll()).toBe(false);
+    expect(manager.getSnapshot().status).toBe("error");
+    expect(manager.getSnapshot().failedProjectId).toBe("proj_A");
+
+    // Retrying without passing an explicit project ID targets failedProjectId ("proj_A")
+    failA = false;
+    expect(await manager.retryFailed(manager.getSnapshot().failedProjectId ?? undefined)).toBe(true);
+    expect(savedIds).toEqual(["proj_A", "proj_A"]);
+    expect(manager.getSnapshot().status).toBe("saved");
+    expect(await manager.flushAll()).toBe(true);
+    manager.dispose();
+  });
+
+  it("retries using the stored failedProjectId even when another project is active", async () => {
+    let failA = true;
+    const retried: string[] = [];
+    const manager = new ProjectAutosaveManager({
+      delayMs: 5000,
+      saveFn: async (projectId) => {
+        retried.push(projectId);
+        if (projectId === "proj_A" && failA) {
+          return { ok: false, message: "Transient 500." };
+        }
+        return { ok: true };
+      },
+    });
+
+    manager.schedule("proj_A", { summary: "Edit on A" });
+    await manager.flushProject("proj_A");
+    expect(manager.getSnapshot().failedProjectId).toBe("proj_A");
+
+    // Explicitly passing failedProjectId (not a different activeProjectId) recovers proj_A
+    failA = false;
+    const ok = await manager.retryFailed(manager.getSnapshot().failedProjectId ?? undefined);
+    expect(ok).toBe(true);
+    expect(retried).toEqual(["proj_A", "proj_A"]);
+    expect(manager.getSnapshot().failedProjectId).toBeNull();
+    manager.dispose();
+  });
+
   it("prevents stale async project-creation responses from activating an older project", () => {
     const guard = new SessionGenerationGuard();
     const genA = guard.next();

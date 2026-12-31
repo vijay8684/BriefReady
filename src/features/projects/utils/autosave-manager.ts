@@ -145,11 +145,15 @@ export class ProjectAutosaveManager {
       ...this.timers.keys(),
       ...this.pending.keys(),
       ...this.inFlight.keys(),
+      ...this.failedPatches.keys(),
     ]);
     let allOk = true;
     for (const id of ids) {
       const ok = await this.flushProject(id);
       if (!ok) allOk = false;
+    }
+    if (this.failedPatches.size > 0) {
+      allOk = false;
     }
     return allOk;
   }

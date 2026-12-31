@@ -242,14 +242,16 @@ export function BriefReadyWorkspace() {
   );
 
   const handleRetrySave = useCallback(() => {
-    void autosaveRef.current?.retryFailed(activeProject?.id);
-  }, [activeProject?.id]);
+    void autosaveRef.current?.retryFailed(saveState.failedProjectId ?? undefined);
+  }, [saveState.failedProjectId]);
 
   const handleOpenProject = useCallback(
     async (projectId: string) => {
       // Flush and await all pending autosaves before switching projects.
+      // Abort navigation if any save failed or remains unresolved.
       if (autosaveRef.current) {
-        await autosaveRef.current.flushAll();
+        const flushed = await autosaveRef.current.flushAll();
+        if (!flushed) return;
       }
       const generation = generationGuardRef.current.next();
       setOpeningProject(true);
@@ -321,8 +323,10 @@ export function BriefReadyWorkspace() {
 
   const handleNewAnalysis = useCallback(async () => {
     // Flush and await any pending saves before clearing the workspace.
+    // Abort reset if any save failed or remains unresolved.
     if (autosaveRef.current) {
-      await autosaveRef.current.flushAll();
+      const flushed = await autosaveRef.current.flushAll();
+      if (!flushed) return;
     }
     generationGuardRef.current.next();
     setActiveProject(null);
