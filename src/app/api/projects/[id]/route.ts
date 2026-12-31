@@ -10,6 +10,10 @@ import {
 } from "@/lib/schemas/projects";
 import { DatabaseConfigError } from "@/server/db/supabase-admin";
 import {
+  buildRateLimitHeaders,
+  checkScopedRateLimit,
+} from "@/server/security/rate-limit";
+import {
   RequestBodyError,
   readJsonBodyWithByteLimit,
 } from "@/server/validation/request-body";
@@ -113,6 +117,26 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = createId("prju");
+  const rateLimit = await checkScopedRateLimit(request, {
+    name: "project_update",
+    maxRequests: 60,
+    windowSeconds: 60,
+  });
+  const rlHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        requestId,
+        error: {
+          code: rateLimit.code ?? "RATE_LIMITED",
+          message: rateLimit.message ?? "Too many project update requests.",
+        },
+      } satisfies ApiResponse<ProjectRecord>,
+      { status: rateLimit.status, headers: rlHeaders }
+    );
+  }
+
   const { id } = await context.params;
   const parsedId = projectIdParamSchema.safeParse(id);
   if (!parsedId.success) {
@@ -122,7 +146,7 @@ export async function PATCH(
         requestId,
         error: { code: "INVALID_INPUT", message: "Invalid project ID." },
       } satisfies ApiResponse<ProjectRecord>,
-      { status: 400 }
+      { status: 400, headers: rlHeaders }
     );
   }
 
@@ -137,7 +161,7 @@ export async function PATCH(
           requestId,
           error: { code: err.code, message: err.message },
         } satisfies ApiResponse<ProjectRecord>,
-        { status: err.status }
+        { status: err.status, headers: rlHeaders }
       );
     }
     return NextResponse.json(
@@ -146,7 +170,7 @@ export async function PATCH(
         requestId,
         error: { code: "INVALID_JSON", message: "Request body must be valid JSON." },
       } satisfies ApiResponse<ProjectRecord>,
-      { status: 400 }
+      { status: 400, headers: rlHeaders }
     );
   }
 
@@ -161,7 +185,7 @@ export async function PATCH(
           message: parsed.error.issues[0]?.message ?? "Invalid project update.",
         },
       } satisfies ApiResponse<ProjectRecord>,
-      { status: 400 }
+      { status: 400, headers: rlHeaders }
     );
   }
 
@@ -174,7 +198,7 @@ export async function PATCH(
           requestId,
           error: { code: "NOT_FOUND", message: "Project not found in your workspace." },
         } satisfies ApiResponse<ProjectRecord>,
-        { status: 404 }
+        { status: 404, headers: rlHeaders }
       );
     }
 
@@ -189,7 +213,7 @@ export async function PATCH(
         requestId,
         data: updated,
       } satisfies ApiResponse<ProjectRecord>,
-      { status: 200 }
+      { status: 200, headers: rlHeaders }
     );
   } catch (err: unknown) {
     return mapError<ProjectRecord>(err, requestId);
@@ -201,6 +225,26 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = createId("prjd");
+  const rateLimit = await checkScopedRateLimit(request, {
+    name: "project_delete",
+    maxRequests: 20,
+    windowSeconds: 60,
+  });
+  const rlHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        requestId,
+        error: {
+          code: rateLimit.code ?? "RATE_LIMITED",
+          message: rateLimit.message ?? "Too many project delete requests.",
+        },
+      } satisfies ApiResponse<{ deleted: true }>,
+      { status: rateLimit.status, headers: rlHeaders }
+    );
+  }
+
   const { id } = await context.params;
   const parsedId = projectIdParamSchema.safeParse(id);
   if (!parsedId.success) {
@@ -210,7 +254,7 @@ export async function DELETE(
         requestId,
         error: { code: "INVALID_INPUT", message: "Invalid project ID." },
       } satisfies ApiResponse<{ deleted: true }>,
-      { status: 400 }
+      { status: 400, headers: rlHeaders }
     );
   }
 
@@ -223,7 +267,7 @@ export async function DELETE(
           requestId,
           error: { code: "NOT_FOUND", message: "Project not found in your workspace." },
         } satisfies ApiResponse<{ deleted: true }>,
-        { status: 404 }
+        { status: 404, headers: rlHeaders }
       );
     }
 
@@ -232,7 +276,7 @@ export async function DELETE(
       { ok: true, requestId, data: { deleted: true } } satisfies ApiResponse<{
         deleted: true;
       }>,
-      { status: 200 }
+      { status: 200, headers: rlHeaders }
     );
   } catch (err: unknown) {
     return mapError<{ deleted: true }>(err, requestId);
