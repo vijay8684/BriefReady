@@ -1,22 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   AlertOctagon,
+  Check,
   ChevronDown,
   ChevronUp,
   Download,
+  Info,
+  Link2,
   Loader2,
   Pencil,
-  Check,
   X,
-  Info,
 } from "lucide-react";
 import type {
   BriefAnalysisResult,
   ClientQuestionItem,
   DeliverableItem,
   MissingDecisionItem,
+  OwnerShareStatus,
+  ProjectEstimate,
   RequirementItem,
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -27,13 +30,26 @@ import { UnclearRequirements } from "@/components/results/UnclearRequirements";
 import { MissingDecisions } from "@/components/results/MissingDecisions";
 import { DeliverablesList } from "@/components/results/DeliverablesList";
 import { ClientQuestions } from "@/components/results/ClientQuestions";
+import { ClientReviewPanel } from "@/components/review/ClientReviewPanel";
+import { PreliminaryEstimate } from "@/features/estimation/components/PreliminaryEstimate";
 import { formatCompleteBrief } from "@/lib/utils/format-brief";
 import { downloadBriefPdf } from "@/lib/pdf/download-pdf";
+import { checkEstimateStaleness } from "@/lib/utils/pert";
 
 interface AnalysisResultsProps {
   analysis: BriefAnalysisResult;
   onChange: (updated: BriefAnalysisResult) => void;
 }
+
+const SECTION_LINKS = [
+  { id: "section-overview", label: "Overview" },
+  { id: "section-requirements", label: "Requirements" },
+  { id: "section-missing", label: "Missing" },
+  { id: "section-deliverables", label: "Deliverables" },
+  { id: "section-questions", label: "Questions" },
+  { id: "section-client-review", label: "Client Review" },
+  { id: "section-estimate", label: "Estimate" },
+] as const;
 
 export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -42,16 +58,52 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   const [editingHeader, setEditingHeader] = useState(false);
   const [draftTitle, setDraftTitle] = useState(analysis.projectTitle);
   const [draftSummary, setDraftSummary] = useState(analysis.summary);
+  const [estimate, setEstimate] = useState<ProjectEstimate | null>(null);
+  const [shareStatus, setShareStatus] = useState<OwnerShareStatus | null>(null);
+  const createShareTriggerRef = useRef<(() => void) | null>(null);
+
+  const syncEstimateStaleness = useCallback(
+    (nextConfirmed: RequirementItem[]) => {
+      setEstimate((prev) => {
+        if (!prev) return null;
+        const staleness = checkEstimateStaleness(
+          prev.baselineConfirmedIds,
+          prev.baselineRequirementHashes,
+          nextConfirmed
+        );
+        if (
+          prev.isStale === staleness.isStale &&
+          prev.staleReason === staleness.reason
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          isStale: staleness.isStale,
+          staleReason: staleness.reason,
+        };
+      });
+    },
+    []
+  );
 
   async function handleDownloadPdf() {
     setExportingPdf(true);
     setPdfError(null);
     try {
-      await downloadBriefPdf(analysis);
+      await downloadBriefPdf(analysis, { estimate, shareStatus });
     } catch {
       setPdfError("Could not generate the PDF file. Please try again.");
     } finally {
       setExportingPdf(false);
+    }
+  }
+
+  function handleJumpToShare() {
+    const el = document.getElementById("section-client-review");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!shareStatus && createShareTriggerRef.current) {
+      createShareTriggerRef.current();
     }
   }
 
@@ -67,13 +119,13 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
 
   function updateConfirmed(updated: RequirementItem) {
     if (updated.evidenceStale) {
-      // Editing a confirmed requirement's statement invalidates its previous
-      // evidence verification — move it out of evidence-verified Confirmed.
+      const nextConfirmed = analysis.confirmedRequirements.filter(
+        (item) => item.id !== updated.id
+      );
+      syncEstimateStaleness(nextConfirmed);
       onChange({
         ...analysis,
-        confirmedRequirements: analysis.confirmedRequirements.filter(
-          (item) => item.id !== updated.id
-        ),
+        confirmedRequirements: nextConfirmed,
         unclearRequirements: [
           {
             ...updated,
@@ -87,31 +139,37 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
       return;
     }
 
+    const nextConfirmed = analysis.confirmedRequirements.map((item) =>
+      item.id === updated.id ? updated : item
+    );
+    syncEstimateStaleness(nextConfirmed);
     onChange({
       ...analysis,
-      confirmedRequirements: analysis.confirmedRequirements.map((item) =>
-        item.id === updated.id ? updated : item
-      ),
+      confirmedRequirements: nextConfirmed,
     });
   }
 
   function deleteConfirmed(id: string) {
+    const nextConfirmed = analysis.confirmedRequirements.filter(
+      (item) => item.id !== id
+    );
+    syncEstimateStaleness(nextConfirmed);
     onChange({
       ...analysis,
-      confirmedRequirements: analysis.confirmedRequirements.filter(
-        (item) => item.id !== id
-      ),
+      confirmedRequirements: nextConfirmed,
     });
   }
 
   function moveToUnclear(id: string) {
     const target = analysis.confirmedRequirements.find((item) => item.id === id);
     if (!target) return;
+    const nextConfirmed = analysis.confirmedRequirements.filter(
+      (item) => item.id !== id
+    );
+    syncEstimateStaleness(nextConfirmed);
     onChange({
       ...analysis,
-      confirmedRequirements: analysis.confirmedRequirements.filter(
-        (item) => item.id !== id
-      ),
+      confirmedRequirements: nextConfirmed,
       unclearRequirements: [
         {
           ...target,
@@ -142,8 +200,6 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
   }
 
   function toggleManualAccept(id: string) {
-    // Manual acceptance stays separate from evidence classification; it never
-    // promotes an Unclear item into evidence-verified Confirmed.
     onChange({
       ...analysis,
       unclearRequirements: analysis.unclearRequirements.map((item) =>
@@ -227,10 +283,26 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
     });
   }
 
+  const responseCount = (shareStatus?.events ?? []).filter(
+    (e) => e.eventType === "client_response"
+  ).length;
+
+  const steps = [
+    { label: "1. Paste", done: true },
+    { label: "2. Review", done: true },
+    { label: "3. Share", done: Boolean(shareStatus) },
+    { label: "4. Responses", done: responseCount > 0 },
+    { label: "5. Estimate", done: Boolean(estimate) },
+    { label: "6. Export", done: false },
+  ];
+
   return (
     <div className="space-y-8">
-      {/* Brief header + primary export actions */}
-      <section className="rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-6">
+      {/* 1. Project Overview & primary actions */}
+      <section
+        id="section-overview"
+        className="scroll-mt-24 rounded-lg border border-border bg-surface p-5 shadow-xs sm:p-6"
+      >
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 flex-1">
             {editingHeader ? (
@@ -319,12 +391,20 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <CopyButton
-              text={formatCompleteBrief(analysis)}
+              text={formatCompleteBrief(analysis, { estimate, shareStatus })}
               label="Copy brief"
               copiedLabel="Brief copied"
               variant="secondary"
               size="default"
             />
+            <Button
+              variant="secondary"
+              size="default"
+              onClick={handleJumpToShare}
+            >
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+              Create client review link
+            </Button>
             <Button
               variant="default"
               size="default"
@@ -345,6 +425,33 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
             </Button>
           </div>
         </div>
+
+        {/* Subtle workflow progress strip */}
+        <ol
+          aria-label="BriefReady workflow steps"
+          className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border pt-4 text-[11px]"
+        >
+          {steps.map((step) => (
+            <li
+              key={step.label}
+              className={
+                step.done
+                  ? "inline-flex items-center gap-1 font-medium text-foreground"
+                  : "inline-flex items-center gap-1 text-muted-foreground"
+              }
+            >
+              <span
+                className={
+                  step.done
+                    ? "h-1.5 w-1.5 rounded-full bg-confirmed"
+                    : "h-1.5 w-1.5 rounded-full bg-border-strong"
+                }
+                aria-hidden="true"
+              />
+              {step.label}
+            </li>
+          ))}
+        </ol>
 
         {pdfError ? (
           <p role="alert" className="mt-3 text-xs font-medium text-missing-text">
@@ -386,6 +493,22 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
         </div>
       </section>
 
+      {/* Compact section navigation bar */}
+      <nav
+        aria-label="Brief sections"
+        className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3 text-xs"
+      >
+        {SECTION_LINKS.map((link) => (
+          <a
+            key={link.id}
+            href={`#${link.id}`}
+            className="rounded-md px-2.5 py-1 font-medium text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground"
+          >
+            {link.label}
+          </a>
+        ))}
+      </nav>
+
       {/* Flagged Contradictions (shown only when present) */}
       {analysis.contradictions.length > 0 ? (
         <section
@@ -405,16 +528,13 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
           <p className="mt-2.5 text-xs text-slate-700">
             Both conflicting statements are preserved verbatim below instead of being resolved automatically.
           </p>
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 divide-y divide-missing-border">
             {analysis.contradictions.map((item) => (
-              <article
-                key={item.id}
-                className="rounded-md border border-missing-border bg-surface p-4"
-              >
+              <article key={item.id} className="py-3 first:pt-0 last:pb-0">
                 <h4 className="text-sm font-semibold text-foreground">{item.topic}</h4>
                 <p className="mt-1 text-sm text-slate-700">{item.explanation}</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <blockquote className="rounded-r-md border-l-2 border-missing bg-background px-3 py-2">
+                  <blockquote className="rounded-r-md border-l-2 border-missing bg-surface px-3 py-2">
                     <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                       Statement A
                       {item.statementA.sourceSpan.verified ? " · Verified" : " · Unverified"}
@@ -423,7 +543,7 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
                       &ldquo;{item.statementA.quote}&rdquo;
                     </p>
                   </blockquote>
-                  <blockquote className="rounded-r-md border-l-2 border-missing bg-background px-3 py-2">
+                  <blockquote className="rounded-r-md border-l-2 border-missing bg-surface px-3 py-2">
                     <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                       Statement B
                       {item.statementB.sourceSpan.verified ? " · Verified" : " · Unverified"}
@@ -439,39 +559,65 @@ export function AnalysisResults({ analysis, onChange }: AnalysisResultsProps) {
         </section>
       ) : null}
 
-      <ConfirmedRequirements
-        items={analysis.confirmedRequirements}
-        onUpdate={updateConfirmed}
-        onDelete={deleteConfirmed}
-        onMoveToUnclear={moveToUnclear}
+      {/* 2. Requirement analysis */}
+      <div id="section-requirements" className="scroll-mt-24 space-y-6">
+        <ConfirmedRequirements
+          items={analysis.confirmedRequirements}
+          onUpdate={updateConfirmed}
+          onDelete={deleteConfirmed}
+          onMoveToUnclear={moveToUnclear}
+        />
+        <UnclearRequirements
+          items={analysis.unclearRequirements}
+          onUpdate={updateUnclear}
+          onDelete={deleteUnclear}
+          onToggleManualAccept={toggleManualAccept}
+        />
+      </div>
+
+      {/* 3. Missing decisions */}
+      <div id="section-missing" className="scroll-mt-24">
+        <MissingDecisions
+          items={analysis.missingDecisions}
+          onUpdate={updateMissing}
+          onAdd={addMissing}
+          onDelete={deleteMissing}
+        />
+      </div>
+
+      {/* 4. Deliverables */}
+      <div id="section-deliverables" className="scroll-mt-24">
+        <DeliverablesList
+          items={analysis.deliverables}
+          onUpdate={updateDeliverable}
+          onAdd={addDeliverable}
+          onDelete={deleteDeliverable}
+        />
+      </div>
+
+      {/* 5. Client questions */}
+      <div id="section-questions" className="scroll-mt-24">
+        <ClientQuestions
+          items={analysis.clientQuestions}
+          onUpdate={updateQuestion}
+          onAdd={addQuestion}
+          onDelete={deleteQuestion}
+        />
+      </div>
+
+      {/* 6. Client review and responses */}
+      <ClientReviewPanel
+        key={analysis.id}
+        analysis={analysis}
+        onStatusChange={setShareStatus}
+        createTriggerRef={createShareTriggerRef}
       />
 
-      <UnclearRequirements
-        items={analysis.unclearRequirements}
-        onUpdate={updateUnclear}
-        onDelete={deleteUnclear}
-        onToggleManualAccept={toggleManualAccept}
-      />
-
-      <MissingDecisions
-        items={analysis.missingDecisions}
-        onUpdate={updateMissing}
-        onAdd={addMissing}
-        onDelete={deleteMissing}
-      />
-
-      <DeliverablesList
-        items={analysis.deliverables}
-        onUpdate={updateDeliverable}
-        onAdd={addDeliverable}
-        onDelete={deleteDeliverable}
-      />
-
-      <ClientQuestions
-        items={analysis.clientQuestions}
-        onUpdate={updateQuestion}
-        onAdd={addQuestion}
-        onDelete={deleteQuestion}
+      {/* 7. Preliminary project estimate */}
+      <PreliminaryEstimate
+        analysis={analysis}
+        estimate={estimate}
+        onChange={setEstimate}
       />
     </div>
   );

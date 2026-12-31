@@ -1,11 +1,15 @@
 import type {
   BriefAnalysisResult,
   ClientQuestionItem,
+  ClientResponsePayload,
   ContradictionItem,
   DeliverableItem,
   MissingDecisionItem,
+  OwnerShareStatus,
+  ProjectEstimate,
   RequirementItem,
 } from "@/types";
+import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
 
 export function formatRequirementsSection(
   heading: string,
@@ -99,7 +103,98 @@ export function formatClientQuestionsSection(items: ClientQuestionItem[]): strin
   return `${heading}\n${lines.join("\n\n")}`;
 }
 
-export function formatCompleteBrief(analysis: BriefAnalysisResult): string {
+export function formatClientResponsesSection(
+  shareStatus: OwnerShareStatus | null | undefined,
+  questions: ClientQuestionItem[]
+): string {
+  const responseEvents = (shareStatus?.events ?? []).filter(
+    (e) => e.eventType === "client_response"
+  );
+  if (responseEvents.length === 0) return "";
+  const qMap = new Map(questions.map((q) => [q.id, q.question]));
+  const lines = responseEvents.map((ev, idx) => {
+    const p = ev.payload as unknown as ClientResponsePayload;
+    const parts = [
+      `Submission #${idx + 1} (${new Date(ev.createdAt).toLocaleString()})${p.respondentName ? ` — ${p.respondentName}` : ""}`,
+    ];
+    for (const qa of p.questionAnswers ?? []) {
+      parts.push(`   Q: ${qMap.get(qa.questionId) ?? qa.questionId}\n   A: ${qa.answer}`);
+    }
+    for (const rf of p.requirementFeedback ?? []) {
+      parts.push(
+        `   Feedback [${rf.requirementId}]: ${rf.feedback}${rf.note ? ` — ${rf.note}` : ""}`
+      );
+    }
+    if (p.additionalNote) {
+      parts.push(`   Note: ${p.additionalNote}`);
+    }
+    return parts.join("\n");
+  });
+  return `Client Clarification Responses (not yet merged into verified scope)\n${lines.join("\n\n")}`;
+}
+
+export function formatEstimateSection(estimate: ProjectEstimate): string {
+  const summary = calculateEstimateSummary({
+    tasks: estimate.tasks,
+    hourlyRate: estimate.hourlyRate,
+    contingencyPercent: estimate.contingencyPercent,
+    externalExpenses: estimate.externalExpenses,
+  });
+  const lines = [
+    `Preliminary Project Estimate (AI-suggested — review before sharing)`,
+  ];
+  if (estimate.isStale) {
+    lines.push(
+      `WARNING: Estimate requires review — ${estimate.staleReason ?? "linked Confirmed requirements changed."}`
+    );
+  }
+  lines.push(
+    `Scope: Evidence-verified Confirmed requirements only (excludes Unclear and Missing items).`,
+    ""
+  );
+  estimate.tasks.forEach((task, idx) => {
+    const expected = summary.taskExpectedHours[task.id] ?? 0;
+    lines.push(
+      `${idx + 1}. ${task.name} [${task.linkedRequirementIds.join(", ")}] — O: ${task.optimisticHours}h, M: ${task.mostLikelyHours}h, P: ${task.pessimisticHours}h, E: ${expected}h`
+    );
+    if (task.assumptions.length > 0) {
+      lines.push(`   Assumptions: ${task.assumptions.join("; ")}`);
+    }
+  });
+  lines.push(
+    "",
+    `Total Effort (person-hours): O=${summary.totalOptimisticHours}h / E=${summary.totalExpectedHours}h / P=${summary.totalPessimisticHours}h`
+  );
+  if (
+    estimate.hourlyRate !== null &&
+    summary.expectedLabourCost !== null &&
+    summary.contingencyAmount !== null &&
+    summary.suggestedPlanningBudget !== null
+  ) {
+    lines.push(
+      `Hourly Rate: ${formatMoney(estimate.hourlyRate, estimate.currency)}/hr`,
+      `Expected Labour Cost: ${formatMoney(summary.expectedLabourCost, estimate.currency)}`,
+      `Contingency (${estimate.contingencyPercent}%): ${formatMoney(summary.contingencyAmount, estimate.currency)}`,
+      `Suggested Planning Budget: ${formatMoney(summary.suggestedPlanningBudget, estimate.currency)}`
+    );
+  }
+  if (estimate.externalExpenses.length > 0) {
+    lines.push(
+      `External Expenses (separate): ${estimate.externalExpenses
+        .map((e) => `${e.name}: ${formatMoney(e.amount, estimate.currency)}`)
+        .join(", ")} (Total: ${formatMoney(summary.externalExpensesTotal, estimate.currency)})`
+    );
+  }
+  return lines.join("\n");
+}
+
+export function formatCompleteBrief(
+  analysis: BriefAnalysisResult,
+  extras?: {
+    estimate?: ProjectEstimate | null;
+    shareStatus?: OwnerShareStatus | null;
+  }
+): string {
   const sections = [
     `BRIEFREADY PROJECT BRIEF`,
     `Project: ${analysis.projectTitle}`,
@@ -129,7 +224,22 @@ export function formatCompleteBrief(analysis: BriefAnalysisResult): string {
     "",
     formatDeliverablesSection(analysis.deliverables),
     "",
-    formatClientQuestionsSection(analysis.clientQuestions),
+    formatClientQuestionsSection(analysis.clientQuestions)
+  );
+
+  const responseText = formatClientResponsesSection(
+    extras?.shareStatus,
+    analysis.clientQuestions
+  );
+  if (responseText) {
+    sections.push("", responseText);
+  }
+
+  if (extras?.estimate) {
+    sections.push("", formatEstimateSection(extras.estimate));
+  }
+
+  sections.push(
     "",
     "---",
     "",

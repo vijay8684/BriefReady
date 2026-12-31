@@ -1,6 +1,13 @@
 import React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
-import type { BriefAnalysisResult, RequirementItem } from "@/types";
+import type {
+  BriefAnalysisResult,
+  ClientResponsePayload,
+  OwnerShareStatus,
+  ProjectEstimate,
+  RequirementItem,
+} from "@/types";
+import { calculateEstimateSummary, formatMoney } from "@/lib/utils/pert";
 
 const COLORS = {
   ink: "#0F172A",
@@ -195,6 +202,13 @@ const styles = StyleSheet.create({
     color: COLORS.accent,
     width: 14,
   },
+  tableRow: {
+    flexDirection: "row",
+    borderBottomWidth: 0.5,
+    borderBottomColor: COLORS.border,
+    paddingVertical: 4,
+    gap: 6,
+  },
   footer: {
     position: "absolute",
     bottom: 22,
@@ -231,9 +245,9 @@ function RequirementList({
           <Text style={styles.itemBody}>{item.statement}</Text>
           {item.evidenceStale ? (
             <Text style={styles.noteText}>
-              Status: Edited — evidence review required
+              Freelancer-edited — evidence review required
               {item.originalStatement && item.originalStatement !== item.statement
-                ? ` (Original statement: ${item.originalStatement})`
+                ? ` (Original AI statement: ${item.originalStatement})`
                 : ""}
             </Text>
           ) : null}
@@ -277,17 +291,42 @@ function RequirementList({
   );
 }
 
-export function BriefPdfDocument({ analysis }: { analysis: BriefAnalysisResult }) {
+export interface BriefPdfDocumentProps {
+  analysis: BriefAnalysisResult;
+  estimate?: ProjectEstimate | null;
+  shareStatus?: OwnerShareStatus | null;
+}
+
+export function BriefPdfDocument({
+  analysis,
+  estimate,
+  shareStatus,
+}: BriefPdfDocumentProps) {
   const generatedLabel = new Date(analysis.analyzedAt).toLocaleString("en-US", {
     dateStyle: "medium",
     timeStyle: "short",
   });
 
+  const responseEvents = (shareStatus?.events ?? []).filter(
+    (e) => e.eventType === "client_response"
+  );
+  const questionMap = new Map(
+    analysis.clientQuestions.map((q) => [q.id, q.question])
+  );
+  const estSummary = estimate
+    ? calculateEstimateSummary({
+        tasks: estimate.tasks,
+        hourlyRate: estimate.hourlyRate,
+        contingencyPercent: estimate.contingencyPercent,
+        externalExpenses: estimate.externalExpenses,
+      })
+    : null;
+
   return (
     <Document
       title={`${analysis.projectTitle} — BriefReady`}
       author="BriefReady"
-      subject="Project Brief & Evidence Verification"
+      subject="Project Brief, Clarifications & Preliminary Estimate"
     >
       <Page size="A4" style={styles.page}>
         <View style={styles.header}>
@@ -316,7 +355,7 @@ export function BriefPdfDocument({ analysis }: { analysis: BriefAnalysisResult }
             <Text style={{ ...styles.countValue, color: COLORS.missing }}>
               {analysis.missingDecisions.length}
             </Text>
-            <Text style={styles.countLabel}>Missing Decisions</Text>
+            <Text style={styles.countLabel}>Missing</Text>
           </View>
           <View style={styles.countBox}>
             <Text style={styles.countValue}>{analysis.deliverables.length}</Text>
@@ -326,7 +365,7 @@ export function BriefPdfDocument({ analysis }: { analysis: BriefAnalysisResult }
             <Text style={{ ...styles.countValue, color: COLORS.accent }}>
               {analysis.clientQuestions.length}
             </Text>
-            <Text style={styles.countLabel}>Client Questions</Text>
+            <Text style={styles.countLabel}>Questions</Text>
           </View>
         </View>
 
@@ -343,7 +382,7 @@ export function BriefPdfDocument({ analysis }: { analysis: BriefAnalysisResult }
                 color: COLORS.confirmed,
               }}
             >
-              Confirmed
+              Original Verified Scope
             </Text>
           </View>
           <RequirementList
@@ -502,10 +541,167 @@ export function BriefPdfDocument({ analysis }: { analysis: BriefAnalysisResult }
           )}
         </View>
 
+        {/* Client Clarification Responses */}
+        {responseEvents.length > 0 ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHeadingRow}>
+              <Text style={styles.sectionHeading}>
+                6. Client-Provided Clarifications ({responseEvents.length})
+              </Text>
+              <Text
+                style={{
+                  ...styles.sectionBadge,
+                  backgroundColor: COLORS.surface,
+                  color: COLORS.accent,
+                }}
+              >
+                Pending Reconciliation
+              </Text>
+            </View>
+            <Text style={{ fontSize: 7.5, color: COLORS.muted, marginBottom: 6 }}>
+              Client responses are recorded separately and do not automatically modify
+              verified original scope until reviewed by the freelancer.
+            </Text>
+            {responseEvents.map((ev, idx) => {
+              const p = ev.payload as unknown as ClientResponsePayload;
+              return (
+                <View key={ev.id} style={styles.itemCard} wrap={false}>
+                  <Text style={styles.itemTitle}>
+                    Response #{idx + 1}
+                    {p.respondentName ? ` · ${p.respondentName}` : ""} ·{" "}
+                    {new Date(ev.createdAt).toLocaleString("en-US", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </Text>
+                  {(p.questionAnswers ?? []).map((qa) => (
+                    <Text key={qa.questionId} style={{ fontSize: 8.5, marginTop: 2 }}>
+                      Q: {questionMap.get(qa.questionId) ?? qa.questionId} → A:{" "}
+                      {qa.answer}
+                    </Text>
+                  ))}
+                  {(p.requirementFeedback ?? []).map((rf) => (
+                    <Text key={rf.requirementId} style={{ fontSize: 8.5, marginTop: 2 }}>
+                      Feedback [{rf.requirementId}]: {rf.feedback}
+                      {rf.note ? ` — ${rf.note}` : ""}
+                    </Text>
+                  ))}
+                  {p.additionalNote ? (
+                    <Text style={{ fontSize: 8, color: COLORS.muted, marginTop: 3 }}>
+                      Note: {p.additionalNote}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Preliminary Project Estimate */}
+        {estimate && estSummary ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHeadingRow}>
+              <Text style={styles.sectionHeading}>
+                Preliminary Project Estimate (PERT)
+              </Text>
+              <Text
+                style={{
+                  ...styles.sectionBadge,
+                  backgroundColor: COLORS.surface,
+                  color: COLORS.accent,
+                }}
+              >
+                AI-Suggested · Draft
+              </Text>
+            </View>
+            <Text style={{ fontSize: 7.5, color: COLORS.muted, marginBottom: 6 }}>
+              AI-suggested preliminary estimate — review before sharing. Covers
+              verified Confirmed scope only (Unclear and Missing items excluded).
+              Person-hours do not equal calendar duration. Not a guaranteed quotation.
+            </Text>
+            {estimate.isStale ? (
+              <Text style={{ ...styles.noteText, marginBottom: 6 }}>
+                WARNING: {estimate.staleReason ?? "Estimate requires review."}
+              </Text>
+            ) : null}
+            <View style={{ ...styles.tableRow, fontFamily: "Helvetica-Bold", fontSize: 8 }}>
+              <Text style={{ flex: 3 }}>Task</Text>
+              <Text style={{ flex: 1, textAlign: "right" }}>O</Text>
+              <Text style={{ flex: 1, textAlign: "right" }}>M</Text>
+              <Text style={{ flex: 1, textAlign: "right" }}>P</Text>
+              <Text style={{ flex: 1, textAlign: "right" }}>E (hrs)</Text>
+            </View>
+            {estimate.tasks.map((task) => (
+              <View key={task.id} style={styles.tableRow} wrap={false}>
+                <View style={{ flex: 3 }}>
+                  <Text style={{ fontSize: 8.5, fontFamily: "Helvetica-Bold" }}>
+                    {task.name}
+                  </Text>
+                  {task.assumptions.length > 0 ? (
+                    <Text style={{ fontSize: 7.5, color: COLORS.muted }}>
+                      {task.assumptions.join("; ")}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={{ flex: 1, textAlign: "right", fontSize: 8.5 }}>
+                  {task.optimisticHours}
+                </Text>
+                <Text style={{ flex: 1, textAlign: "right", fontSize: 8.5 }}>
+                  {task.mostLikelyHours}
+                </Text>
+                <Text style={{ flex: 1, textAlign: "right", fontSize: 8.5 }}>
+                  {task.pessimisticHours}
+                </Text>
+                <Text style={{ flex: 1, textAlign: "right", fontSize: 8.5, fontFamily: "Helvetica-Bold" }}>
+                  {estSummary.taskExpectedHours[task.id]}
+                </Text>
+              </View>
+            ))}
+            <View style={{ marginTop: 8, padding: 8, backgroundColor: COLORS.surface, borderRadius: 4 }}>
+              <Text style={{ fontSize: 8.5, fontFamily: "Helvetica-Bold" }}>
+                Total Effort: O={estSummary.totalOptimisticHours}h / E=
+                {estSummary.totalExpectedHours}h / P={estSummary.totalPessimisticHours}h
+                person-hours
+              </Text>
+              {estimate.hourlyRate !== null &&
+              estSummary.expectedLabourCost !== null &&
+              estSummary.contingencyAmount !== null &&
+              estSummary.suggestedPlanningBudget !== null ? (
+                <>
+                  <Text style={{ fontSize: 8.5, marginTop: 2 }}>
+                    Rate: {formatMoney(estimate.hourlyRate, estimate.currency)}/hr ·
+                    Expected Labour:{" "}
+                    {formatMoney(estSummary.expectedLabourCost, estimate.currency)} ·
+                    Contingency ({estimate.contingencyPercent}%):{" "}
+                    {formatMoney(estSummary.contingencyAmount, estimate.currency)}
+                  </Text>
+                  <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 2 }}>
+                    Suggested Planning Budget:{" "}
+                    {formatMoney(estSummary.suggestedPlanningBudget, estimate.currency)}
+                  </Text>
+                </>
+              ) : (
+                <Text style={{ fontSize: 8, color: COLORS.muted, marginTop: 2 }}>
+                  Hourly rate not yet entered.
+                </Text>
+              )}
+              {estimate.externalExpenses.length > 0 ? (
+                <Text style={{ fontSize: 8, color: COLORS.secondary, marginTop: 3 }}>
+                  External Expenses (separate):{" "}
+                  {estimate.externalExpenses
+                    .map((e) => `${e.name} (${formatMoney(e.amount, estimate.currency)})`)
+                    .join(", ")}{" "}
+                  · Total: {formatMoney(estSummary.externalExpensesTotal, estimate.currency)}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
         {/* Original Client Request */}
         <View style={styles.section}>
           <View style={styles.sectionHeadingRow}>
-            <Text style={styles.sectionHeading}>6. Original Client Request</Text>
+            <Text style={styles.sectionHeading}>Original Client Request</Text>
           </View>
           <View style={styles.requestBox}>
             <Text style={styles.requestText}>{analysis.originalRequest}</Text>

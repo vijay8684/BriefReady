@@ -51,7 +51,7 @@ export function UnclearRequirements({
           No unclear requirements identified.
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 divide-y divide-border">
           {items.map((item) => (
             <RequirementEditorRow
               key={item.id}

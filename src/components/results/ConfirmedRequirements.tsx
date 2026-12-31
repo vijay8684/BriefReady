@@ -51,7 +51,7 @@ export function ConfirmedRequirements({
           No confirmed requirements remain. Items downgraded due to insufficient evidence appear in Unclear Requirements.
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 divide-y divide-border">
           {items.map((item) => (
             <RequirementEditorRow
               key={item.id}

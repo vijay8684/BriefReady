@@ -1,5 +1,9 @@
 import React from "react";
-import type { BriefAnalysisResult } from "@/types";
+import type {
+  BriefAnalysisResult,
+  OwnerShareStatus,
+  ProjectEstimate,
+} from "@/types";
 
 export function buildPdfFilename(projectTitle: string): string {
   const slug = projectTitle
@@ -11,25 +15,36 @@ export function buildPdfFilename(projectTitle: string): string {
 }
 
 /**
- * Generates a PDF blob from the latest edited BriefAnalysisResult state
- * using @react-pdf/renderer (dynamically imported to keep initial bundle lean).
+ * Generates a PDF blob from the latest edited BriefAnalysisResult, optional
+ * edited ProjectEstimate, and optional client clarification responses.
  */
 export async function generateBriefPdfBlob(
-  analysis: BriefAnalysisResult
+  analysis: BriefAnalysisResult,
+  extras?: {
+    estimate?: ProjectEstimate | null;
+    shareStatus?: OwnerShareStatus | null;
+  }
 ): Promise<Blob> {
   const [{ pdf }, { BriefPdfDocument }] = await Promise.all([
     import("@react-pdf/renderer"),
     import("@/lib/pdf/BriefPdfDocument"),
   ]);
-  const doc = React.createElement(BriefPdfDocument, { analysis });
-  // React-PDF's pdf() accepts a ReactElement whose root is <Document>.
+  const doc = React.createElement(BriefPdfDocument, {
+    analysis,
+    estimate: extras?.estimate ?? null,
+    shareStatus: extras?.shareStatus ?? null,
+  });
   return await pdf(doc as Parameters<typeof pdf>[0]).toBlob();
 }
 
 export async function downloadBriefPdf(
-  analysis: BriefAnalysisResult
+  analysis: BriefAnalysisResult,
+  extras?: {
+    estimate?: ProjectEstimate | null;
+    shareStatus?: OwnerShareStatus | null;
+  }
 ): Promise<void> {
-  const blob = await generateBriefPdfBlob(analysis);
+  const blob = await generateBriefPdfBlob(analysis, extras);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

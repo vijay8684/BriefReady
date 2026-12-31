@@ -94,7 +94,7 @@ export function RequirementEditorRow({
 
   return (
     <article
-      className="rounded-md border border-border bg-surface p-4 sm:p-5 transition-colors hover:border-border-strong"
+      className="py-4 first:pt-1 last:pb-0"
       data-testid={`requirement-${variant}-${item.id}`}
     >
       {editing ? (
